@@ -119,6 +119,12 @@ interface ChainProvider {
     suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String =
         "A dry run is not available for this route."
 
+    /** Networks this provider can also reach through the optional NEAR Intents route (single-operator, capped; see [NearIntentsRoute]). */
+    fun nearDestinations(): List<Chain> = emptyList()
+
+    suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        throw UnsupportedOperationException("NEAR Intents is not available for ${chain.label}")
+
     /** One-paragraph description of the bridge provider for the bridge screen, or null for the default (LI.FI). */
     val bridgeProviderNote: String? get() = null
 

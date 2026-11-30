@@ -217,7 +217,7 @@ How it is made safe against a bad API (the vault address and memo decide where f
   answered, Liquify's Midgard has no inbound path (404), the THORSwap hosts returned 403 and others did not resolve. The proxy forwards to several public upstreams from the
   Cosmos chain registry, so if one of them is Liquify the two are not fully independent; a lying source causes a disagreement and a refusal, never a send. Add more to
   `ThorApi.DEFAULT_SOURCES` if you find them. A refusal lists which source failed and why;
-- refused: paused/halted chains, quotes close to expiry, amounts under the quote's minimum, fees over 5% of the swap;
+- refused: paused/halted chains, quotes close to expiry, amounts under the quote's minimum, fees over 30% of the swap. Between 5% and 30% the confirmation and the dry run show a **warning** and you decide: THORChain charges a roughly fixed payout fee (about the same for every destination), so small swaps pay a large share (measured on 2026-11-26 for LTC: 11% at 0.05 LTC, 5% at 0.1, 2% at 0.25);
 - minimum output is 1% under the quote; if the price moves more, or the swap fails, THORChain refunds the input minus fees.
 Litecoin: three outputs (vault, change, OP_RETURN memo, max 80 bytes). Tron: memo in `raw_data.data`; Tron burns an extra network
 memo fee (read from the network, shown in the fee line).
@@ -276,6 +276,23 @@ and on Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, BSC testnet (`0x2659
 externally audited. **Not built**: the Station API (quotes, solver address, revealing the secret) is not documented publicly, GitHub's
 SDK source can't be read automatically, and the solver gateway uses scoped API keys (test keys for testnet), so keyless access is unconfirmed.
 `tools/capture_train.sh` reads the public web app to find the API address and endpoint names; paste its output to continue.
+
+## Optional cheaper route: NEAR Intents (mainnet, max about $25 per swap)
+For small amounts THORChain's roughly fixed payout fee dominates (0.03 LTC -> ETH: THORChain 0.00064158 ETH, NEAR Intents 0.00076007 ETH on 2026-11-29). The Bridge
+screen offers a checkbox "Use NEAR Intents instead" (or the only route, for networks THORChain doesn't serve, e.g. LTC -> Arbitrum). It uses the public 1Click API
+(keyless, 0.2% platform fee, this wallet adds none): the wallet asks for a quote naming YOUR receiving and refund addresses, the service returns a one-time deposit address,
+the wallet sends the native coin there as a plain transfer, and the service pays out to your address. **Trust: ONE service.** There is no second source to check the deposit
+address against (the THORChain route checks its vault with two), and the service's docs describe a trusted swapping agent holding funds for the minutes a swap takes. Checks:
+the quote must echo your exact amount, assets, receiving and refund address; the deposit address must be valid for the source network, not yours, and need no memo; the
+minimum output must be within 5% of the quoted output; the payout must be within 20% of the sent value at the app's prices; the live quote must not pay more than 1.5% less than the
+preview; quotes older than 10 minutes are refused; every swap is capped at about $25. Native coin of the source network only (BTC, LTC, ETH/Base/Arbitrum, BNB, POL, TRX as sources; those plus
+Solana as destinations). The preview quote format is from a REAL capture (`app/src/test/resources/near/`); the live response with the deposit address follows the public docs and
+was **not captured**: the first real swap is the test, and **Dry run** shows what will happen before you commit.
+
+## Pricing details before you confirm
+Swap and bridge confirmations list, like other wallets do: what you pay and get in coins and dollars, the rate, the total cost against the market price (fees and price
+impact together), the minimum you receive, the provider fee, the network fee, the max slippage, and "Wallet fee: none". Dollar figures use the app's price list; without a
+price that part is left out. (`PricingDetails`)
 
 ## Screenshots are blocked on purpose
 The app sets `FLAG_SECURE`, so Android blocks screenshots and screen recording (a screenshot could capture a recovery phrase). To share what you see:

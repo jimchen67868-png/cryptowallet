@@ -33,8 +33,10 @@ class BitcoinProvider(
     /** Extra Base58 script-hash version bytes accepted as destinations (Litecoin's legacy "3..." / "2..." P2SH). */
     private val extraP2shVersions: Set<Int> = emptySet(),
     private val dust: Long = CoinSelection.DUST,
-    /** THORChain swaps (Litecoin mainnet only). */
-    private val thor: ThorSwaps? = null
+    /** THORChain swaps (mainnet only). */
+    private val thor: ThorSwaps? = null,
+    /** Optional NEAR Intents route (mainnet only). */
+    private val near: NearIntentsRoute? = null
 ) : ChainProvider {
 
     override val supportsSend = true
@@ -186,7 +188,12 @@ class BitcoinProvider(
 
     // ---- THORChain swaps (Litecoin mainnet) ----
 
-    override val supportsBridge: Boolean get() = thor != null
+    override val supportsBridge: Boolean get() = thor != null || near != null
+
+    override fun nearDestinations(): List<Chain> = if (isTestnet) emptyList() else near?.destinationsFrom(chain).orEmpty()
+
+    override suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).quote(this, userAddress, from, dest, destAddress, amount)
 
     override fun bridgeDestinations(): List<Chain> = thor?.destinationsFrom(chain).orEmpty()
 
@@ -205,7 +212,12 @@ class BitcoinProvider(
         t.toBridgeQuote(plan, from, BigInteger.valueOf(fee), nativeDecimals)
     }
 
-    override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
+    override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String {
+        if (quote.payload is NearPlan) return (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this, userAddress, quote)
+        return dryRunThor(userAddress, quote)
+    }
+
+    private suspend fun dryRunThor(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
         val t = thor ?: throw UnsupportedOperationException("Swaps are not supported on ${chain.label}")
         val plan = quote.payload as? ThorPlan ?: throw IllegalStateException("Not a THORChain quote")
         check(plan.from == chain && quote.chain == chain) { "Quote is for another network" }
@@ -224,6 +236,7 @@ class BitcoinProvider(
     }
 
     override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
+        if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@BitcoinProvider, seed, quote)
         val t = thor ?: throw UnsupportedOperationException("Swaps are not supported on ${chain.label}")
         val plan = quote.payload as? ThorPlan ?: throw IllegalStateException("Not a THORChain quote")
         check(plan.from == chain && quote.chain == chain) { "Quote is for another network" }
@@ -273,7 +286,7 @@ class BitcoinProvider(
             apiBase = "https://litecoinspace.org/api", hrp = "ltc", coinType = 2,
             p2pkhVersion = 0x30, p2shVersion = 0x32, explorerTxUrl = "https://litecoinspace.org/tx/",
             chain = Chain.LTC, isTestnet = false, extraP2shVersions = setOf(0x05), dust = LTC_DUST,
-            thor = ThorSwaps()
+            thor = ThorSwaps(), near = NearIntentsRoute()
         )
 
         const val LTC_DUST = 5460L

@@ -60,10 +60,13 @@ class BridgeQuote(
     /** Provider-specific explanation shown in the confirmation instead of the Across refund text. */
     val note: String? = null,
     /** Decimals of [amountOutRaw] when they differ from [decimals] (BNB Chain USDC is 18, Arbitrum USDC is 6). */
-    val outDecimals: Int? = null
+    val outDecimals: Int? = null,
+    /** The least the user can receive (in [outDecimals] units), when the provider guarantees one. */
+    val minOutRaw: BigInteger? = null
 ) {
     val amountIn: BigDecimal get() = BigDecimal(amountInRaw).movePointLeft(decimals)
     val amountOut: BigDecimal get() = BigDecimal(amountOutRaw).movePointLeft(outDecimals ?: decimals)
+    val minOut: BigDecimal? get() = minOutRaw?.let { BigDecimal(it).movePointLeft(outDecimals ?: decimals) }
     val fee: BigDecimal get() = BigDecimal(feeRaw).movePointLeft(decimals)
     /** The separate native-coin fee, or zero. */
     val networkFee: BigDecimal get() = BigDecimal(networkFeeRaw).movePointLeft(networkFeeDecimals)

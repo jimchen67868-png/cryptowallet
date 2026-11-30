@@ -183,10 +183,18 @@ object ThorQuorum {
 
 /** THORNode answers invalid requests with terse text; say what it means for the user. The original text is kept in brackets. */
 object ThorErrors {
-    fun friendly(raw: String?): String {
+    private val MIN_IN = Regex("""recommended_min_amount_in:\s*(\d+)""")
+
+    /** [symbol] is the coin being sold, used to show the minimum THORChain reports (1e8 units) as an amount. */
+    fun friendly(raw: String?, symbol: String = ""): String {
         val m = raw.orEmpty()
         val l = m.lowercase()
-        val detail = if (m.isBlank()) "" else " [${m.take(160)}]"
+        val detail = if (m.isBlank()) "" else " [${m.take(200)}]"
+        MIN_IN.find(m)?.groupValues?.get(1)?.toBigIntegerOrNull()?.let { min ->
+            val amount = BigDecimal(min).movePointLeft(8).stripTrailingZeros().toPlainString()
+            return "The minimum for this route right now is about $amount${if (symbol.isEmpty()) "" else " $symbol"}. " +
+                "Enter at least that, a little more is safer because fees and prices move.$detail"
+        }
         return when {
             "dust threshold" in l -> "That amount is below THORChain's minimum for this network (its dust threshold). Try a larger amount.$detail"
             "not enough" in l && "fee" in l -> "That amount is too small to cover THORChain's fees. Try a larger amount.$detail"
@@ -201,7 +209,10 @@ object ThorErrors {
 
 object ThorGuard {
     const val SLIPPAGE_BPS = 100L          // refund instead of accepting an output more than 1% below the quote
-    const val MAX_FEE_PERCENT = 5L
+    /** Above this the confirmation shows a warning; the swap is still allowed (the user decides). */
+    const val WARN_FEE_PERCENT = 5L
+    /** Hard ceiling: THORChain charges a roughly fixed payout fee, so small swaps legitimately pay a lot; beyond this a quote is refused as suspect. */
+    const val MAX_FEE_PERCENT = 30L
     const val MIN_SECONDS_LEFT = 90L
 
     /** Null if the quote may be used, otherwise the reason it may not. */
@@ -218,7 +229,7 @@ object ThorGuard {
         if (amountIn < q.minIn) return "Below THORChain's minimum for this route (${BigDecimal(q.minIn).movePointLeft(8).stripTrailingZeros().toPlainString()}). Try a larger amount."
         val gross = q.expectedOut + q.feesTotal
         if (q.feesTotal.multiply(BigInteger.valueOf(100)) > gross.multiply(BigInteger.valueOf(MAX_FEE_PERCENT))) {
-            return "THORChain's fees are over $MAX_FEE_PERCENT% of this swap. Try a larger amount."
+            return "THORChain's fees are over $MAX_FEE_PERCENT% of this swap, which is too much to accept. Try a larger amount."
         }
         return null
     }
@@ -284,7 +295,7 @@ open class ThorApi(
                 last = e
             }
         }
-        throw IllegalStateException(ThorErrors.friendly(last?.message))
+        throw IllegalStateException(last?.message ?: "THORChain did not answer")
     }
 
     companion object {
@@ -334,7 +345,11 @@ class ThorSwaps(
                 throw IllegalStateException("THORChain has paused ${dest.label} right now, so it can't be the destination. Try another destination or try again later.")
             }
         }
-        val q = api.quote(fromAsset, toAsset, amountIn, destAddress)
+        val q = try {
+            api.quote(fromAsset, toAsset, amountIn, destAddress)
+        } catch (e: IllegalStateException) {
+            throw IllegalStateException(ThorErrors.friendly(e.message, from.symbol))
+        }
         ThorGuard.validate(q, inbound.address, destAddress, amountIn, clockSec(), inbound.router)?.let { throw IllegalStateException(it) }
         val minOut = ThorGuard.minOut(q.expectedOut)
         val memo = ThorMemo.swap(toAsset, destAddress, minOut) // built here; the API's memo was only compared
@@ -352,6 +367,13 @@ class ThorSwaps(
         }
     }
 
+    private fun feePercent(plan: ThorPlan): Double {
+        val gross = plan.expectedOut + plan.feesTotal
+        return if (gross.signum() == 0) 0.0 else plan.feesTotal.multiply(BigInteger.valueOf(1000)).divide(gross).toDouble() / 10.0
+    }
+
+    private fun feePercentText(plan: ThorPlan) = "${feePercent(plan)}%"
+
     /** The part of a dry run that is the same for every source chain. Re-runs the vault check; throws if it fails. */
     fun dryRunReport(plan: ThorPlan): String {
         recheck(plan)
@@ -361,7 +383,8 @@ class ThorSwaps(
             "Checks passed just now:\n" +
             "- vault address agreed by at least ${ThorQuorum.MIN_NODES} THORChain data sources\n" +
             "- chain not paused, quote not expired (${left / 60} min ${left % 60} s left)\n" +
-            "- amount above the quote's minimum, fees within ${ThorGuard.MAX_FEE_PERCENT}%\n\n" +
+            "- amount above the quote's minimum, fees under the ${ThorGuard.MAX_FEE_PERCENT}% safety ceiling\n\n" +
+            "Fees: ${feePercentText(plan)} of the swap" + (if (feePercent(plan) > ThorGuard.WARN_FEE_PERCENT) " (HIGH: mostly a fixed payout cost; a larger amount costs less in percent)" else "") + "\n\n" +
             "Vault: ${plan.vault}\n" +
             (if (plan.router.isNotEmpty()) "Router contract: ${plan.router}\n" else "") +
             "Memo (${plan.memo.length} bytes): ${plan.memo}\n" +
@@ -381,7 +404,7 @@ class ThorSwaps(
             amountInRaw = plan.amountIn, amountOutRaw = plan.expectedOut, feeRaw = feeIn, decimals = 8,
             outSymbol = plan.dest.symbol, etaSeconds = plan.etaSeconds, needsApproval = needsApproval,
             networkFeeRaw = minerFeeRaw, networkFeeSymbol = plan.from.symbol, networkFeeDecimals = nativeDecimals,
-            payload = plan, destAddress = plan.destAddress,
+            payload = plan, destAddress = plan.destAddress, minOutRaw = plan.minOut,
             note = "Swapped by THORChain, a decentralised exchange network. The wallet sends your ${plan.from.symbol} to THORChain's " +
                 "current vault with a memo naming YOUR ${plan.dest.label} address; the vault address was confirmed by " +
                 "${ThorQuorum.MIN_NODES} THORChain data sources. Usually takes 5 to 60 minutes. If the price moves more than " +

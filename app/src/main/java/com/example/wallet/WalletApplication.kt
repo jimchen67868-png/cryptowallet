@@ -54,7 +54,8 @@ class AppContainer(context: Context) {
         testnetName: String, known: List<TokenInfo>, historyApi: String?, explorerTx: String,
         swapId: Int? = null, uniswap: UniswapV3Config? = null,
         bridgeRoutes: List<BridgeRoute> = emptyList(), relayTestnet: Boolean = false, ccipTestnet: Boolean = false,
-        thor: com.example.wallet.chain.ThorSwaps? = null, uniswapV2: com.example.wallet.chain.UniswapV2Config? = null
+        thor: com.example.wallet.chain.ThorSwaps? = null, uniswapV2: com.example.wallet.chain.UniswapV2Config? = null,
+        near: com.example.wallet.chain.NearIntentsRoute? = null
     ) = EthereumProvider(
         tokenStore = tokens,
         rpcUrl = rpc,
@@ -71,7 +72,8 @@ class AppContainer(context: Context) {
         relayTestnet = relayTestnet,
         ccipTestnet = ccipTestnet,
         thor = thor,
-        uniswapV2 = uniswapV2
+        uniswapV2 = uniswapV2,
+        near = near
     )
 
     private val testnetProviders: List<ChainProvider> by lazy {
@@ -110,7 +112,8 @@ class AppContainer(context: Context) {
                 isTestnet = false,
                 swapNetworkId = 1,
                 bridgeRoutes = AcrossRoutes.MAINNET,
-                thor = com.example.wallet.chain.ThorSwaps()
+                thor = com.example.wallet.chain.ThorSwaps(),
+                near = com.example.wallet.chain.NearIntentsRoute()
             ),
             BitcoinProvider(
                 apiBase = "https://mempool.space/api",
@@ -119,7 +122,8 @@ class AppContainer(context: Context) {
                 p2pkhVersion = 0x00,
                 p2shVersion = 0x05,
                 explorerTxUrl = "https://mempool.space/tx/",
-                thor = com.example.wallet.chain.ThorSwaps() // Bitcoin mainnet can swap out through THORChain
+                thor = com.example.wallet.chain.ThorSwaps(), // Bitcoin mainnet can swap out through THORChain
+                near = com.example.wallet.chain.NearIntentsRoute()
             ),
             BitcoinProvider.litecoin(),
             SolanaProvider(
@@ -129,13 +133,16 @@ class AppContainer(context: Context) {
             TronProvider.mainnet(),
             evm(Chain.BASE, "https://base-rpc.publicnode.com", 8453L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BASE, "https://base.blockscout.com/api/v2", "https://basescan.org/tx/", 8453, bridgeRoutes = AcrossRoutes.MAINNET,
-                thor = com.example.wallet.chain.ThorSwaps()),
+                thor = com.example.wallet.chain.ThorSwaps(), near = com.example.wallet.chain.NearIntentsRoute()),
             evm(Chain.ARB, "https://arbitrum-one-rpc.publicnode.com", 42161L, mainnetTokens, false,
-                "Mainnet", EvmTokens.ARBITRUM, "https://arbitrum.blockscout.com/api/v2", "https://arbiscan.io/tx/", 42161, bridgeRoutes = AcrossRoutes.MAINNET),
+                "Mainnet", EvmTokens.ARBITRUM, "https://arbitrum.blockscout.com/api/v2", "https://arbiscan.io/tx/", 42161, bridgeRoutes = AcrossRoutes.MAINNET,
+                near = com.example.wallet.chain.NearIntentsRoute()),
             evm(Chain.POL, "https://polygon-bor-rpc.publicnode.com", 137L, mainnetTokens, false,
-                "Mainnet", EvmTokens.POLYGON, "https://polygon.blockscout.com/api/v2", "https://polygonscan.com/tx/", 137, bridgeRoutes = AcrossRoutes.MAINNET),
+                "Mainnet", EvmTokens.POLYGON, "https://polygon.blockscout.com/api/v2", "https://polygonscan.com/tx/", 137, bridgeRoutes = AcrossRoutes.MAINNET,
+                near = com.example.wallet.chain.NearIntentsRoute()),
             evm(Chain.BNB, "https://bsc-rpc.publicnode.com", 56L, mainnetTokens, false,
-                "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps())
+                "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps(),
+                near = com.example.wallet.chain.NearIntentsRoute())
         )
     }
 

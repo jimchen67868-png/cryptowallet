@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
+import com.example.wallet.data.PricingDetails
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -534,7 +535,14 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
             text = {
                 Text(
                     "Swap ${q.amountIn.plain()} ${q.from.symbol} for about ${q.expectedOut.plain()} ${q.to.symbol}\n\n" +
-                        "Minimum you receive: ${q.minOut.plain()} ${q.to.symbol} (${q.slippageBps / 100.0}% slippage)\n" +
+                        "PRICING DETAILS\n" +
+                        PricingDetails.asText(
+                            PricingDetails.rows(
+                                amountIn = q.amountIn, fromSymbol = q.from.symbol, fromUsd = vm.priceOf(q.chain, q.from.id),
+                                amountOut = q.expectedOut, toSymbol = q.to.symbol, toUsd = vm.priceOf(q.chain, q.to.id),
+                                minOut = q.minOut, slippagePercent = q.slippageBps / 100.0
+                            )
+                        ) + "\n" +
                         (q.venue?.let { "Route: $it\n" } ?: "") +
                         (if (q.to.curated) "" else "\nWarning: ${q.to.symbol} is a token you added yourself, not on the built-in list. Check its contract address first.\n") +
                         (if (q.needsApproval) "\nFirst needs a token approval for exactly this amount, so 2 transactions.\n" else "") +
@@ -554,8 +562,9 @@ private fun java.math.BigDecimal.plain(): String = stripTrailingZeros().toPlainS
 private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain, from: TokenBalance?) {
     val provider = vm.providers.first { it.chain == chain }
     val symbol = from?.symbol ?: chain.symbol
-    val destinations = provider.bridgeDestinations()
+    val destinations = (provider.bridgeDestinations() + provider.nearDestinations()).distinct()
     var destIndex by remember { mutableStateOf(0) }
+    var useNear by remember { mutableStateOf(false) }
     var thenIndex by remember { mutableStateOf(-1) }
     var amount by remember { mutableStateOf("") }
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
@@ -569,9 +578,21 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         Text("To network:")
         destinations.forEachIndexed { i, d ->
             if (i == destIndex) {
-                Button(onClick = { destIndex = i; thenIndex = -1 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             } else {
-                OutlinedButton(onClick = { destIndex = i; thenIndex = -1 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+            }
+        }
+        val selectedDest = destinations.getOrNull(destIndex)
+        if (selectedDest != null && selectedDest in provider.nearDestinations()) {
+            val onlyNear = selectedDest !in provider.bridgeDestinations()
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) useNear = it }, enabled = !onlyNear)
+                Text(
+                    (if (onlyNear) "Only available through NEAR Intents: " else "Use NEAR Intents instead: ") +
+                        "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap, native coin only.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
         if (swapOptions.isNotEmpty()) {
@@ -610,7 +631,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         }
         if (vm.sending) CircularProgressIndicator()
         Button(
-            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex)) } },
+            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear) } },
             enabled = !vm.sending && amount.isNotBlank() && destinations.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Get quote") }
@@ -643,9 +664,18 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                     "Send ${q.amountIn.plain()} $symbol on ${q.chain.label} to ${q.destChain.label}\n\n" +
                         "You receive about ${q.amountOut.plain()} ${q.outSymbol} on ${q.destChain.label}\n" +
                         (q.destAddress?.let { "Arrives at your own address: $it\n" } ?: "") +
-                        "Bridge fee: ${q.fee.plain()} $symbol (${q.feePercent}%)\n" +
-                        (if (q.networkFeeRaw.signum() > 0) "Network fee, paid in ${q.networkFeeSymbol} on top: ${q.networkFee.plain()} ${q.networkFeeSymbol}\n" else "") +
-                        "Estimated time: ${etaText(q.etaSeconds)}\n" +
+                        "\nPRICING DETAILS\n" +
+                        PricingDetails.asText(
+                            PricingDetails.rows(
+                                amountIn = q.amountIn, fromSymbol = symbol, fromUsd = vm.priceOf(q.chain, q.from.id),
+                                amountOut = q.amountOut, toSymbol = q.outSymbol,
+                                toUsd = if (q.from.id != null) vm.priceOf(q.chain, q.from.id) else vm.priceOf(q.destChain),
+                                minOut = q.minOut, providerFee = q.fee, providerFeePercent = q.feePercent,
+                                networkFee = q.networkFee, networkFeeSymbol = q.networkFeeSymbol, networkFeeUsd = vm.priceOf(q.chain)
+                            )
+                        ) + "\n" +
+                        (if (q.note != null && q.feePercent > 5.0) "\nWARNING: the fee is ${q.feePercent}% of this swap. It is mostly a roughly fixed cost for paying out on the destination network, so a larger amount costs less in percent. Continue only if you accept it.\n" else "") +
+                        "\nEstimated time: ${etaText(q.etaSeconds)}\n" +
                         (if (q.needsApproval) "\nFirst needs a token approval for exactly this amount, so 2 transactions.\n" else "") +
                         (vm.pendingCombo?.let { c ->
                             "\nThen, once your funds arrive on ${q.destChain.label}: swap them to ${c.to.symbol} " +

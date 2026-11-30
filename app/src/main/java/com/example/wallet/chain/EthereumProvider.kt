@@ -58,7 +58,9 @@ class EthereumProvider(
     /** Bridge the CCIP-BnM test token between the CCIP test networks (Sepolia, BNB, Base, Arbitrum) through Chainlink CCIP. Never set on mainnet. */
     private val ccipTestnet: Boolean = false,
     /** THORChain swaps from the native coin to Bitcoin, Litecoin and Tron (mainnet only). */
-    private val thor: ThorSwaps? = null
+    private val thor: ThorSwaps? = null,
+    /** Optional NEAR Intents route (mainnet only). */
+    private val near: NearIntentsRoute? = null
 ) : ChainProvider {
 
     override val chain = evmChain
@@ -323,7 +325,12 @@ class EthereumProvider(
     override val supportsBridge: Boolean
         get() = if (relayTestnet || ccipTestnet) {
             (relayTestnet && RelayTestnet.chainIdOf(chain) != null) || ccipLane != null
-        } else (originRoute != null && bridgeRoutes.size > 1) || thorDestinations().isNotEmpty()
+        } else (originRoute != null && bridgeRoutes.size > 1) || thorDestinations().isNotEmpty() || nearDestinations().isNotEmpty()
+
+    override fun nearDestinations(): List<Chain> = if (isTestnet) emptyList() else near?.destinationsFrom(chain).orEmpty()
+
+    override suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).quote(this, userAddress, from, dest, destAddress, amount)
 
     private fun thorDestinations(): List<Chain> = if (isTestnet) emptyList() else thor?.destinationsFrom(chain).orEmpty()
 
@@ -409,6 +416,7 @@ class EthereumProvider(
     }
 
     override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
+        if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
         val plan = quote.payload as? ThorPlan ?: return@withContext "A dry run is not available for this route."
         val t = thor ?: throw UnsupportedOperationException("Swaps are not supported here")
         check(plan.from == chain && quote.chain == chain) { "Quote is for another network" }
@@ -577,12 +585,13 @@ class EthereumProvider(
         BridgeQuote(
             chain, dest, from, raw, q.toAmount, raw.subtract(outInInputUnits).max(BigInteger.ZERO),
             plan.decimals, plan.outSymbol, q.executionSeconds, needsApproval,
-            outDecimals = plan.outDecimals
+            outDecimals = plan.outDecimals, minOutRaw = q.toAmountMin
         )
     }
 
     override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
         (quote.payload as? ThorPlan)?.let { return@withContext executeThor(seed, quote, it) }
+        if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@EthereumProvider, seed, quote)
         if (relayTestnet || ccipTestnet) {
             if (ccipLane != null && quote.from.id != null && CcipTestnet.laneOf(quote.destChain) != null) {
                 return@withContext executeCcip(seed, quote)

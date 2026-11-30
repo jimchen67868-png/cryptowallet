@@ -476,7 +476,7 @@ class WalletViewModel(
 
     fun requestBridgeQuote(
         chain: Chain, from: TokenBalance?, dest: Chain, amountText: String,
-        thenSwapTo: SwapAsset? = null
+        thenSwapTo: SwapAsset? = null, useNear: Boolean = false
     ) {
         val provider = providers.first { it.chain == chain }
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
@@ -489,15 +489,38 @@ class WalletViewModel(
         limitError(chain, from?.id, amount)?.let { message = it; return }
         val destAddress = accounts.firstOrNull { it.chain == dest }?.address
         if (destAddress == null) { message = "No ${dest.label} address in this wallet"; return }
+        // The optional NEAR Intents route: chosen by the user, or the only route to that network. Native coin only, capped.
+        val viaNear = dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
+        if (viaNear) {
+            if (from != null) { message = "Only ${chain.symbol} itself can be sent through NEAR Intents, not tokens."; return }
+            val price = priceOf(chain)
+            if (price == null) { message = "No price available, so the \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} limit for this route can't be checked."; return }
+            if (amount.toDouble() * price > com.example.wallet.chain.NearGuard.MAX_USD) {
+                message = "The NEAR Intents route is limited to about \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} per swap."; return
+            }
+        }
         sending = true
         viewModelScope.launch(guard) {
             runCatching {
-                val q = provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
-                q to thenSwapTo?.let { buildCombo(q, it, acc.address) }
+                val q = if (viaNear) provider.quoteNearIntents(acc.address, fromAsset, dest, destAddress, amount)
+                else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
+                if (viaNear) nearLossCheck(q)
+                q to (if (viaNear) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
                 .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo }
                 .onFailure { message = it.message ?: "Could not get a bridge quote" }
             sending = false
+        }
+    }
+
+    /** The payout must stay within [com.example.wallet.chain.NearGuard.MAX_LOSS_PERCENT] of the sent value at the app's own prices. */
+    private fun nearLossCheck(q: BridgeQuote) {
+        val inUsd = priceOf(q.chain)?.let { q.amountIn.toDouble() * it } ?: return
+        val outUsd = priceOf(q.destChain)?.let { q.amountOut.toDouble() * it } ?: return
+        if (inUsd > 0 && (1.0 - outUsd / inUsd) * 100.0 > com.example.wallet.chain.NearGuard.MAX_LOSS_PERCENT) {
+            throw IllegalStateException(
+                "This route would pay about ${"%.0f".format((1.0 - outUsd / inUsd) * 100.0)}% less than you send at current prices. Not offered. Try a larger amount."
+            )
         }
     }
 

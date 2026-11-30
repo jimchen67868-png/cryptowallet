@@ -96,7 +96,11 @@ class ThorTest {
         assertNotNull("about to expire", msg(quote(expiry = now + 30)))
         assertNotNull("zero output", msg(quote(out = "0")))
         assertNotNull("below minimum", msg(quote(minIn = "2000000")))
-        assertNotNull("fees over 5%", msg(quote(out = "1000000", fees = "100000")))
+        assertNull("a 9% fee is allowed: the confirmation warns instead", msg(quote(out = "1000000", fees = "100000")))
+        assertNull("11% too: small swaps pay a large share of THORChain's roughly fixed payout fee", msg(quote(out = "890000", fees = "110000")))
+        assertNotNull("a 50% fee is refused as suspect", msg(quote(out = "500000", fees = "500000")))
+        assertNotNull("just over the ceiling", msg(quote(out = "690000", fees = "310000")))
+        assertNull("exactly at the ceiling", msg(quote(out = "700000", fees = "300000")))
         assertNull("fees at 4%", msg(quote(out = "960000", fees = "40000")))
     }
 
@@ -142,12 +146,15 @@ class ThorTest {
 
     private class FakeApi(
         val inbound: Pair<ThorInbound?, String?>, val q: ThorQuoteData,
-        val byChain: Map<String, Pair<ThorInbound?, String?>> = emptyMap()
+        val byChain: Map<String, Pair<ThorInbound?, String?>> = emptyMap(),
+        val quoteError: String? = null
     ) : ThorApi(emptyList()) {
         var asked: List<String>? = null
         override fun inbound(vaultChain: String) = byChain[vaultChain] ?: inbound
         override fun quote(from: String, to: String, amount: BigInteger, destination: String): ThorQuoteData {
-            asked = listOf(from, to, amount.toString(), destination); return q
+            asked = listOf(from, to, amount.toString(), destination)
+            quoteError?.let { throw IllegalStateException(it) }
+            return q
         }
     }
 
@@ -421,6 +428,29 @@ class ThorTest {
     @Test fun friendlyErrors_haltedTrading() {
         val m = ThorErrors.friendly("HTTP 400: {\"code\":3,\"message\":\"failed to simulate swap: failed to simulate handler: trading is halted, can't process swap: invalid request\"}")
         assertTrue(m, m.contains("paused part of this route") && m.contains("Nothing was sent") && m.contains("trading is halted"))
+    }
+
+    @Test fun friendlyErrors_minimumSwapAmount_isShownAsACoinAmount() {
+        val raw = "HTTP 400: {\"code\":3, \"message\":\"amount less than min swap amount (recommended_min_amount_in: 2025270): invalid request\", \"details\":[]}"
+        val m = ThorErrors.friendly(raw, "LTC")
+        assertTrue(m, m.startsWith("The minimum for this route right now is about 0.0202527 LTC."))
+        assertTrue(m.contains("recommended_min_amount_in: 2025270")) // the original text stays visible
+        assertTrue(ThorErrors.friendly(raw).startsWith("The minimum for this route right now is about 0.0202527. "))
+    }
+
+    @Test fun plan_turnsTheNodesMinimumIntoAReadableMessage() {
+        val api = FakeApi(inbound() to null, quote(), quoteError = "HTTP 400: amount less than min swap amount (recommended_min_amount_in: 2025270): invalid request")
+        try { swaps(api).plan(Chain.LTC, Chain.ETH, "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf", big("1000000")); fail() }
+        catch (e: IllegalStateException) { assertTrue(e.message!!, e.message!!.contains("about 0.0202527 LTC")) }
+    }
+
+    @Test fun dryRunReport_showsTheFeePercent_andFlagsAHighOne() {
+        val low = swaps(FakeApi(inbound() to null, quote(out = "4800000", fees = "200000"))).plan(Chain.LTC, Chain.BTC, btcDest, big("1000000"))
+        val lowText = swaps(FakeApi(inbound() to null, quote())).dryRunReport(low)
+        assertTrue(lowText, lowText.contains("Fees: 4.0% of the swap") && !lowText.contains("HIGH"))
+        val high = swaps(FakeApi(inbound() to null, quote(out = "890000", fees = "110000"))).plan(Chain.LTC, Chain.BTC, btcDest, big("1000000"))
+        val highText = swaps(FakeApi(inbound() to null, quote())).dryRunReport(high)
+        assertTrue(highText, highText.contains("Fees: 11.0% of the swap") && highText.contains("HIGH"))
     }
 
     // ---- OP_RETURN and coin selection ----
