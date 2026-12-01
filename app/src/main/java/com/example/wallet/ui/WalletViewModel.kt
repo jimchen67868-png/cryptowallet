@@ -517,11 +517,7 @@ class WalletViewModel(
     private fun nearLossCheck(q: BridgeQuote) {
         val inUsd = priceOf(q.chain)?.let { q.amountIn.toDouble() * it } ?: return
         val outUsd = priceOf(q.destChain)?.let { q.amountOut.toDouble() * it } ?: return
-        if (inUsd > 0 && (1.0 - outUsd / inUsd) * 100.0 > com.example.wallet.chain.NearGuard.MAX_LOSS_PERCENT) {
-            throw IllegalStateException(
-                "This route would pay about ${"%.0f".format((1.0 - outUsd / inUsd) * 100.0)}% less than you send at current prices. Not offered. Try a larger amount."
-            )
-        }
+        com.example.wallet.chain.NearGuard.lossCheck(q.amountIn, q.chain.symbol, inUsd, outUsd)?.let { throw IllegalStateException(it) }
     }
 
     /**

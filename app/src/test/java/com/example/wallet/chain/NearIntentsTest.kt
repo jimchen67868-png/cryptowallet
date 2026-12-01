@@ -342,6 +342,28 @@ class NearIntentsTest {
         assertTrue(BitcoinProvider.litecoin().supportsBridge)
     }
 
+    @Test fun lossCheck_acceptsAReasonablePayout() {
+        // the real quote: 0.03 LTC ($1.30) -> $1.23, about 5% less
+        assertNull(NearGuard.lossCheck(BigDecimal("0.03"), "LTC", 1.2966, 1.2329))
+        assertNull("a 20% loss is allowed (the confirmation warns)", NearGuard.lossCheck(BigDecimal("0.007"), "LTC", 0.315, 0.252))
+        assertNull("exactly at the ceiling", NearGuard.lossCheck(BigDecimal("1"), "LTC", 100.0, 70.0))
+        assertNotNull("just beyond it", NearGuard.lossCheck(BigDecimal("1"), "LTC", 100.0, 69.0))
+    }
+
+    @Test fun lossCheck_refusesAndSuggestsAnAmount() {
+        // 0.005 LTC ($0.225) -> $0.125: 44% lost, $0.10 of fixed costs; about 10% would need $1.00 = 0.0222 LTC
+        val m = NearGuard.lossCheck(BigDecimal("0.005"), "LTC", 0.225, 0.125)!!
+        assertTrue(m, m.contains("about 44% less") && m.contains("\$0.10") && m.contains("Nothing was sent"))
+        assertTrue(m, m.contains("Try about 0.023 LTC")) // 0.005 * (1.0 / 0.225) = 0.02222 -> rounded up to 2 digits
+        assertTrue(m, m.contains("roughly \$1.00"))
+    }
+
+    @Test fun lossCheck_whenTheSuggestionWouldExceedTheCap() {
+        val m = NearGuard.lossCheck(BigDecimal("1"), "ETH", 3000.0, 1500.0)!!   // $1500 of costs on $3000: nothing within $25 helps
+        assertTrue(m, m.contains("more than the \$25 limit"))
+        assertFalse(m, m.contains("Try about"))
+    }
+
     @Test fun guardConstants() {
         assertEquals(25.0, NearGuard.MAX_USD, 0.0)
         assertTrue(NearGuard.MAX_LOSS_PERCENT in 5.0..30.0)

@@ -96,8 +96,12 @@ object NearParse {
 object NearGuard {
     /** Hard cap per swap on this route: a single operator is trusted with the deposit. */
     const val MAX_USD = 25.0
-    /** The payout may be at most this far below the market value of what is sent (fees and spread together). */
-    const val MAX_LOSS_PERCENT = 20.0
+    /**
+     * The payout may be at most this far below the market value of what is sent (fees and spread together). The route's costs are
+     * mostly fixed (about $0.06 for a payout on Ethereum on 2026-11-29), so a swap of a few tenths of a dollar legitimately loses
+     * 20% or more: the confirmation shows a warning above 5% and the user decides; above this ceiling a quote is refused as unreasonable.
+     */
+    const val MAX_LOSS_PERCENT = 30.0
     const val MIN_DEADLINE_SECONDS = 120L
 
     /**
@@ -132,6 +136,25 @@ object NearGuard {
     fun friendly(raw: String?): String {
         val m = raw.orEmpty()
         return if (m.isBlank()) "NEAR Intents did not answer" else "NEAR Intents: ${m.take(220)}"
+    }
+
+    /**
+     * Null if the payout is within [MAX_LOSS_PERCENT] of the sent value at the app's own prices; otherwise a message that also
+     * suggests an amount. The loss is treated as mostly fixed costs (payout fee, refund reserve), so the suggestion is the amount
+     * at which they would be about 10%.
+     */
+    fun lossCheck(amountIn: BigDecimal, symbol: String, inUsd: Double, outUsd: Double): String? {
+        if (inUsd <= 0.0) return null
+        val loss = (1.0 - outUsd / inUsd) * 100.0
+        if (loss <= MAX_LOSS_PERCENT) return null
+        val lossUsd = inUsd - outUsd
+        val targetUsd = lossUsd / 0.10
+        val head = "This route would pay about ${"%.0f".format(loss)}% less than you send at current prices, mostly fixed costs of about " +
+            "${com.example.wallet.data.PricingDetails.usd(lossUsd)}. "
+        if (targetUsd > MAX_USD) return head + "Making that worthwhile would take more than the \$${MAX_USD.toInt()} limit of this route. Nothing was sent."
+        val suggested = amountIn.multiply(BigDecimal(targetUsd / inUsd)).round(java.math.MathContext(2, java.math.RoundingMode.UP))
+        return head + "Try about ${suggested.stripTrailingZeros().toPlainString()} $symbol " +
+            "(roughly ${com.example.wallet.data.PricingDetails.usd(targetUsd)}) or more. Nothing was sent."
     }
 }
 

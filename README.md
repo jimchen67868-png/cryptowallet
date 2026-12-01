@@ -284,7 +284,7 @@ screen offers a checkbox "Use NEAR Intents instead" (or the only route, for netw
 the wallet sends the native coin there as a plain transfer, and the service pays out to your address. **Trust: ONE service.** There is no second source to check the deposit
 address against (the THORChain route checks its vault with two), and the service's docs describe a trusted swapping agent holding funds for the minutes a swap takes. Checks:
 the quote must echo your exact amount, assets, receiving and refund address; the deposit address must be valid for the source network, not yours, and need no memo; the
-minimum output must be within 5% of the quoted output; the payout must be within 20% of the sent value at the app's prices; the live quote must not pay more than 1.5% less than the
+minimum output must be within 5% of the quoted output; the payout must be within 30% of the sent value at the app's prices (the confirmation warns from 5%; its costs are mostly fixed, about $0.06 per payout on Ethereum, so a $0.30 swap loses roughly 20%); the live quote must not pay more than 1.5% less than the
 preview; quotes older than 10 minutes are refused; every swap is capped at about $25. Native coin of the source network only (BTC, LTC, ETH/Base/Arbitrum, BNB, POL, TRX as sources; those plus
 Solana as destinations). The preview quote format is from a REAL capture (`app/src/test/resources/near/`); the live response with the deposit address follows the public docs and
 was **not captured**: the first real swap is the test, and **Dry run** shows what will happen before you commit.
