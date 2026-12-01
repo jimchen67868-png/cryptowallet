@@ -146,7 +146,7 @@ object NearGuard {
     fun lossCheck(amountIn: BigDecimal, symbol: String, inUsd: Double, outUsd: Double): String? {
         if (inUsd <= 0.0) return null
         val loss = (1.0 - outUsd / inUsd) * 100.0
-        if (loss <= MAX_LOSS_PERCENT) return null
+        if (loss <= MAX_LOSS_PERCENT + 1e-6) return null // tolerance: 1 - 70/100 is 0.30000000000000004 in floating point
         val lossUsd = inUsd - outUsd
         val targetUsd = lossUsd / 0.10
         val head = "This route would pay about ${"%.0f".format(loss)}% less than you send at current prices, mostly fixed costs of about " +
