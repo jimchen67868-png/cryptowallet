@@ -267,22 +267,49 @@ class ThorSource(val baseUrl: String, val label: String, val midgard: Boolean = 
  * The vault must be confirmed by [ThorQuorum.MIN_NODES] sources; quotes come from the first THORNode (non-Midgard) source that answers.
  */
 open class ThorApi(
-    private val sources: List<ThorSource> = DEFAULT_SOURCES
+    private val sources: List<ThorSource> = DEFAULT_SOURCES,
+    private val fetch: (String) -> String = { Http.get(it, HEADERS) },
+    private val pauseMs: (Long) -> Unit = { Thread.sleep(it) }
 ) {
+    private fun short(a: String) = if (a.length > 16) a.take(8) + "\u2026" + a.takeLast(6) else a
+
+    /**
+     * The vault, confirmed by the sources. When they merely disagree (typical for a few minutes around a THORChain vault rotation, or a
+     * lagging proxy) it waits and asks again a couple of times. It never picks one side: persistent disagreement is a refusal, and the
+     * message shows what each source said.
+     */
     open fun inbound(vaultChain: String): Pair<ThorInbound?, String?> {
-        val failures = ArrayList<String>()
-        val answers = sources.map { s ->
-            try {
-                ThorParse.inbound(JSONArray(Http.get(s.inboundUrl, HEADERS)), vaultChain)
-                    ?: run { failures.add("${s.label}: no $vaultChain entry"); null }
-            } catch (e: Exception) {
-                failures.add("${s.label}: ${(e.message ?: e.javaClass.simpleName).take(90)}")
-                null
+        var last: Pair<ThorInbound?, String?> = null to "THORChain is not available"
+        for (attempt in 1..ATTEMPTS) {
+            val failures = ArrayList<String>()
+            val answers = sources.map { s ->
+                try {
+                    ThorParse.inbound(JSONArray(fetch(s.inboundUrl)), vaultChain)
+                        ?: run { failures.add("${s.label}: no $vaultChain entry"); null }
+                } catch (e: Exception) {
+                    failures.add("${s.label}: ${(e.message ?: e.javaClass.simpleName).take(90)}")
+                    null
+                }
             }
+            val (inbound, err) = ThorQuorum.agree(answers)
+            if (inbound != null) return inbound to null
+            val disagree = err != null && "disagree" in err
+            val message = when {
+                disagree -> {
+                    val routers = err!!.contains("router")
+                    val what = sources.indices.mapNotNull { i ->
+                        answers[i]?.let { "${sources[i].label}: ${short(if (routers) it.router else it.address)}" }
+                    }.joinToString("; ")
+                    "$err ($what). This can happen briefly when THORChain rotates its vaults: wait a few minutes and try again."
+                }
+                err != null && failures.isNotEmpty() -> "$err (${failures.joinToString("; ")})"
+                else -> err
+            }
+            last = null to message
+            if (!disagree || attempt == ATTEMPTS) break
+            pauseMs(RETRY_PAUSE_MS)
         }
-        val (inbound, err) = ThorQuorum.agree(answers)
-        // Say which sources failed and why, so a dead endpoint is visible instead of a bare refusal.
-        return inbound to (if (err != null && failures.isNotEmpty()) "$err (${failures.joinToString("; ")})" else err)
+        return last
     }
 
     open fun quote(from: String, to: String, amount: BigInteger, destination: String): ThorQuoteData {
@@ -290,7 +317,7 @@ open class ThorApi(
         for (s in sources.filter { !it.midgard }) {
             try {
                 val url = "${s.baseUrl}/thorchain/quote/swap?from_asset=$from&to_asset=$to&amount=$amount&destination=$destination"
-                return ThorParse.quote(JSONObject(Http.get(url, HEADERS)))
+                return ThorParse.quote(JSONObject(fetch(url)))
             } catch (e: Exception) {
                 last = e
             }
@@ -300,6 +327,8 @@ open class ThorApi(
 
     companion object {
         private val HEADERS = mapOf("x-client-id" to "cryptowallet-android", "Accept" to "application/json")
+        const val ATTEMPTS = 3
+        const val RETRY_PAUSE_MS = 3000L
 
         /**
          * Both serve the THORNode REST API. Liquify's gateway is the one THORChain's docs and other wallets switched to. The cosmos.directory
