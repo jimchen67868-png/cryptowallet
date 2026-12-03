@@ -36,6 +36,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
+import com.example.wallet.data.Retry
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.UUID
@@ -44,8 +46,18 @@ data class Account(
     val chain: Chain,
     val address: String,
     val balance: BigDecimal? = null,
-    val error: Boolean = false
-)
+    val error: Boolean = false,
+    /** Why the last refresh failed (shown to the user), or null. */
+    val errorDetail: String? = null
+) {
+    /**
+     * The account after a refresh. A failed refresh keeps the last known balance (it is only marked as not refreshed): a temporary
+     * network problem must not wipe a number the user was already shown.
+     */
+    fun afterRefresh(fresh: BigDecimal?, failure: Throwable?): Account =
+        if (failure == null && fresh != null) copy(balance = fresh, error = false, errorDetail = null)
+        else copy(error = true, errorDetail = (failure?.message ?: failure?.javaClass?.simpleName ?: "no answer").take(120))
+}
 
 data class PendingSend(
     val chain: Chain,
@@ -247,18 +259,21 @@ class WalletViewModel(
         if (repo.hasWallet()) screen = Screen.Locked
     }
 
+    /** At most a few lookups at once: the free public servers refuse (429) or time out when 13 networks are asked together. */
+    private val lookupGate = kotlinx.coroutines.sync.Semaphore(4)
+
     fun refreshBalances() {
         refreshPrices()
         accounts.forEach { acc ->
             val provider = providers.first { it.chain == acc.chain }
             viewModelScope.launch(guard) {
-                val result = runCatching { provider.getBalance(acc.address) }
+                val result = lookupGate.withPermit { runCatching { Retry.times { provider.getBalance(acc.address) } } }
                 accounts = accounts.map {
-                    if (it.chain == acc.chain) it.copy(balance = result.getOrNull(), error = result.isFailure) else it
+                    if (it.chain == acc.chain) it.afterRefresh(result.getOrNull(), result.exceptionOrNull()) else it
                 }
             }
             viewModelScope.launch(guard) {
-                runCatching { provider.getTokenBalances(acc.address) }.onSuccess { list ->
+                lookupGate.withPermit { runCatching { Retry.times { provider.getTokenBalances(acc.address) } } }.onSuccess { list ->
                     if (accounts.any { it.chain == acc.chain }) tokens = tokens + (acc.chain to list)
                 }
             }

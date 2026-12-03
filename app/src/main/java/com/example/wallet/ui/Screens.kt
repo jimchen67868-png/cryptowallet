@@ -268,12 +268,18 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                         }
                         Text(
                             when {
-                                acc.error -> "Balance unavailable"
+                                acc.error && bal == null -> "Balance unavailable"
                                 bal == null -> "Loading…"
-                                else -> "${bal.stripTrailingZeros().toPlainString()} ${acc.chain.symbol}"
+                                else -> "${bal.stripTrailingZeros().toPlainString()} ${acc.chain.symbol}" + (if (acc.error) " (not refreshed)" else "")
                             },
                             style = MaterialTheme.typography.headlineSmall
                         )
+                        if (acc.error) {
+                            Text(
+                                "Couldn't refresh: ${acc.errorDetail ?: "network error"}. Tap Refresh to try again.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         val price = vm.priceOf(acc.chain)
                         if (bal != null && price != null) {
                             Text("≈ ${formatUsd(bal.toDouble() * price)}", style = MaterialTheme.typography.bodyMedium)
