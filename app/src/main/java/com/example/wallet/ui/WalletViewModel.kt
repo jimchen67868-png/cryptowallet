@@ -760,6 +760,12 @@ class WalletViewModel(
         }
     }
 
+    /** The explorer page of this wallet's own address on [chain], or null. */
+    fun addressUrl(chain: Chain): String? {
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return null
+        return providers.first { it.chain == chain }.addressUrl(acc.address)
+    }
+
     fun explorerUrl(chain: Chain, txId: String): String =
         providers.first { it.chain == chain }.explorerUrl(txId)
 

@@ -739,7 +739,13 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
         }
         when (val h = vm.history) {
             HistoryUi.Loading -> CircularProgressIndicator()
-            is HistoryUi.Failed -> Text("Could not load history: ${h.message}")
+            is HistoryUi.Failed -> {
+                Text(h.message)
+                vm.addressUrl(chain)?.let { url ->
+                    Button(onClick = { uriHandler.openUri(url) }, modifier = Modifier.fillMaxWidth()) { Text("Open my address in the block explorer") }
+                }
+                OutlinedButton(onClick = { vm.loadHistory(chain) }, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
+            }
             is HistoryUi.Loaded -> {
                 if (h.items.isEmpty()) {
                     Text("No transactions yet.")

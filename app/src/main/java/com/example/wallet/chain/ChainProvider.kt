@@ -144,6 +144,9 @@ interface ChainProvider {
     /** Block explorer page for a transaction id. */
     fun explorerUrl(txId: String): String
 
+    /** The block explorer page of an address, for networks whose history can't be read in the app. Null if unknown. */
+    fun addressUrl(address: String): String? = null
+
     /**
      * Estimated network fee in the chain's main unit, or null if unknown.
      * Throws if funds are insufficient so the UI can warn before confirming.

@@ -139,10 +139,14 @@ class EthereumProvider(
 
     override fun explorerUrl(txId: String) = explorerTxUrl + txId
 
+    override fun addressUrl(address: String): String? =
+        if (explorerTxUrl.endsWith("/tx/")) explorerTxUrl.removeSuffix("tx/") + "address/" + address else null
+
     /** ETH transfers (value > 0) plus ERC-20 transfers, from Blockscout. */
     override suspend fun getHistory(address: String): List<TxRecord> = withContext(Dispatchers.IO) {
         val api = explorerApi ?: throw UnsupportedOperationException(
-            "No free history API is configured for ${chain.label}. Add a Blockscout endpoint in AppContainer."
+            "${chain.label} has no free public history service (the usual ones, such as BscScan, need an API key), so this app can't list its transactions itself. " +
+                "Your balance and sending still work; open the address in the block explorer to see its history."
         )
         val me = address.lowercase()
         val out = ArrayList<TxRecord>()
