@@ -175,7 +175,12 @@ Ethereum, Base, Arbitrum, Polygon and BNB Chain, on mainnet and testnet. All sha
 but balances are per network: **a token sent on the wrong network is not visible on another one.** Each network has its own card,
 custom-token list, fee estimate (via `eth_estimateGas`) and explorer links.
 - History needs a Blockscout API: configured for Ethereum, Base, Arbitrum and Polygon mainnet (and Sepolia, Base/Arbitrum Sepolia).
-  Not configured for BNB Chain and Polygon Amoy: the History screen says so. Pass a `historyApi` in `AppContainer` to enable it.
+  Not configured for Polygon Amoy and BNB testnet: the History screen says so. Pass a `historyApi` in `AppContainer` to enable it.
+  **BNB Chain mainnet** has no keyless indexer (checked: Blockchair's chain list has no BNB/BSC). Its history uses an *optional* free
+  NodeReal key that you paste in on the History screen. It is stored encrypted on the phone (Android Keystore, no fingerprint needed to
+  read it), never in the repo or the APK, and it can only read public data. Without a key the screen explains how to add one and offers
+  the block explorer link. Uses `nr_getTransactionByAddress`; **untested against the live service** (see `NodeRealHistoryTest`, whose
+  responses are written from NodeReal's docs, not captured).
 - Adding another EVM chain = one `evm(...)` line in `AppContainer` plus a `Chain` enum entry and a CoinGecko id in `CoinIds`.
 - Gas uses legacy pricing (`eth_gasPrice`); fee shown for L2s excludes the small L1 data fee on Base.
 

@@ -23,6 +23,7 @@ import com.example.wallet.data.TokenInfo
 import com.example.wallet.data.TokenStore
 import com.example.wallet.data.WalletRepository
 import com.example.wallet.security.BiometricAuthenticator
+import com.example.wallet.security.ExplorerKeyStore
 import com.example.wallet.security.SecureSeedStore
 
 class WalletApplication : Application() {
@@ -43,6 +44,8 @@ class AppContainer(context: Context) {
     val priceService = PriceService()
     val settings = AppSettings(context)
     val bridgeJobs = PrefsBridgeSwapStore(context)
+    /** Optional API keys the user types in (encrypted on the device, never in the repo or the APK). */
+    val explorerKeys = ExplorerKeyStore(context)
 
     // Custom tokens are stored per network so testnet contracts never leak into mainnet.
     private val testnetTokens = TokenStore(context)
@@ -55,7 +58,8 @@ class AppContainer(context: Context) {
         swapId: Int? = null, uniswap: UniswapV3Config? = null,
         bridgeRoutes: List<BridgeRoute> = emptyList(), relayTestnet: Boolean = false, ccipTestnet: Boolean = false,
         thor: com.example.wallet.chain.ThorSwaps? = null, uniswapV2: com.example.wallet.chain.UniswapV2Config? = null,
-        near: com.example.wallet.chain.NearIntentsRoute? = null
+        near: com.example.wallet.chain.NearIntentsRoute? = null,
+        historyKey: (() -> String?)? = null
     ) = EthereumProvider(
         tokenStore = tokens,
         rpcUrl = rpc,
@@ -73,7 +77,8 @@ class AppContainer(context: Context) {
         ccipTestnet = ccipTestnet,
         thor = thor,
         uniswapV2 = uniswapV2,
-        near = near
+        near = near,
+        historyKey = historyKey
     )
 
     private val testnetProviders: List<ChainProvider> by lazy {
@@ -142,7 +147,8 @@ class AppContainer(context: Context) {
                 near = com.example.wallet.chain.NearIntentsRoute()),
             evm(Chain.BNB, "https://bsc-rpc.publicnode.com", 56L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps(),
-                near = com.example.wallet.chain.NearIntentsRoute())
+                near = com.example.wallet.chain.NearIntentsRoute(),
+                historyKey = { explorerKeys.get(com.example.wallet.chain.NodeRealHistory.KEY_NAME) })
         )
     }
 

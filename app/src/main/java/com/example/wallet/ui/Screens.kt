@@ -728,6 +728,8 @@ private fun etaText(seconds: Long): String = when {
 @Composable
 private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
     val uriHandler = LocalUriHandler.current
+    var keyDialog by remember { mutableStateOf(false) }
+    if (keyDialog) HistoryKeyDialog(vm, chain) { keyDialog = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -741,6 +743,11 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
             HistoryUi.Loading -> CircularProgressIndicator()
             is HistoryUi.Failed -> {
                 Text(h.message)
+                if (vm.usesHistoryKey(chain)) {
+                    Button(onClick = { keyDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (h.needsKey) "Enter NodeReal key" else "Change NodeReal key")
+                    }
+                }
                 vm.addressUrl(chain)?.let { url ->
                     Button(onClick = { uriHandler.openUri(url) }, modifier = Modifier.fillMaxWidth()) { Text("Open my address in the block explorer") }
                 }
@@ -759,8 +766,50 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
                 }
             }
         }
+        if (vm.usesHistoryKey(chain) && vm.history is HistoryUi.Loaded) {
+            TextButton(onClick = { keyDialog = true }) { Text("NodeReal key…") }
+        }
         TextButton(onClick = vm::back) { Text("Back") }
     }
+}
+
+@Composable
+private fun HistoryKeyDialog(vm: WalletViewModel, chain: Chain, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    val saved = vm.hasHistoryKey()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("NodeReal API key") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "BNB Chain has no keyless history service. Create a free account at nodereal.io, make a BNB Smart Chain mainnet API key and paste it here. " +
+                        "It is stored encrypted on this phone only (not in the app's code or repo) and can only read public chain data, never move funds. " +
+                        "The key is sent to NodeReal with each history request, so use a key made just for this wallet."
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it; bad = false },
+                    label = { Text(if (saved) "New key (a key is saved)" else "API key") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    isError = bad,
+                    supportingText = { if (bad) Text("That doesn't look like a NodeReal key (letters and digits only).") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (vm.saveHistoryKey(chain, text)) onDismiss() else bad = true }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (saved) TextButton(onClick = { vm.removeHistoryKey(chain); onDismiss() }) { Text("Remove key") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable

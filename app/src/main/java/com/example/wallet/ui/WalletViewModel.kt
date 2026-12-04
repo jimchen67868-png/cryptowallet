@@ -76,7 +76,7 @@ class ArrivalSwap(val job: BridgeSwapJob, val quote: SwapQuote, val driftWarning
 sealed interface HistoryUi {
     object Loading : HistoryUi
     class Loaded(val items: List<TxRecord>) : HistoryUi
-    class Failed(val message: String) : HistoryUi
+    class Failed(val message: String, val needsKey: Boolean = false) : HistoryUi
 }
 
 sealed interface Screen {
@@ -100,7 +100,8 @@ class WalletViewModel(
     private val providersFor: (Network) -> List<ChainProvider>,
     private val settings: AppSettings,
     private val priceService: PriceService,
-    bridgeStore: BridgeSwapStore
+    bridgeStore: BridgeSwapStore,
+    private val explorerKeys: com.example.wallet.security.ExplorerKeyStore
 ) : ViewModel() {
 
     var screen by mutableStateOf<Screen>(if (repo.hasWallet()) Screen.Locked else Screen.Welcome)
@@ -755,9 +756,27 @@ class WalletViewModel(
             if ((screen as? Screen.History)?.chain != chain) return@launch // user navigated away
             history = r.fold(
                 onSuccess = { list -> HistoryUi.Loaded(list.sortedByDescending { it.timeSec ?: Long.MAX_VALUE }) },
-                onFailure = { HistoryUi.Failed(it.message ?: "Could not load history") }
+                onFailure = { HistoryUi.Failed(it.message ?: "Could not load history", needsKey = it is com.example.wallet.chain.HistoryKeyException) }
             )
         }
+    }
+
+    /** True if [chain]'s history can use an optional free NodeReal key entered in the app (BNB Chain mainnet). */
+    fun usesHistoryKey(chain: Chain): Boolean = chain == Chain.BNB && network == Network.MAINNET
+
+    fun hasHistoryKey(): Boolean = explorerKeys.get(com.example.wallet.chain.NodeRealHistory.KEY_NAME) != null
+
+    /** Saves the key (encrypted on this device) and reloads the history. Returns false if it doesn't look like a NodeReal key. */
+    fun saveHistoryKey(chain: Chain, raw: String): Boolean {
+        val key = com.example.wallet.chain.NodeRealHistory.cleanKey(raw) ?: return false
+        explorerKeys.set(com.example.wallet.chain.NodeRealHistory.KEY_NAME, key)
+        loadHistory(chain)
+        return true
+    }
+
+    fun removeHistoryKey(chain: Chain) {
+        explorerKeys.remove(com.example.wallet.chain.NodeRealHistory.KEY_NAME)
+        loadHistory(chain)
     }
 
     /** The explorer page of this wallet's own address on [chain], or null. */
@@ -856,5 +875,5 @@ class WalletViewModel(
 class WalletViewModelFactory(private val c: AppContainer) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        WalletViewModel(c.repository, c::providersFor, c.settings, c.priceService, c.bridgeJobs) as T
+        WalletViewModel(c.repository, c::providersFor, c.settings, c.priceService, c.bridgeJobs, c.explorerKeys) as T
 }

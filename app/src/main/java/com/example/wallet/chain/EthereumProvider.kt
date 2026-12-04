@@ -60,7 +60,9 @@ class EthereumProvider(
     /** THORChain swaps from the native coin to Bitcoin, Litecoin and Tron (mainnet only). */
     private val thor: ThorSwaps? = null,
     /** Optional NEAR Intents route (mainnet only). */
-    private val near: NearIntentsRoute? = null
+    private val near: NearIntentsRoute? = null,
+    /** Reads the user's optional NodeReal key (BNB Chain mainnet history only). Null on every other network. */
+    private val historyKey: (() -> String?)? = null
 ) : ChainProvider {
 
     override val chain = evmChain
@@ -144,7 +146,15 @@ class EthereumProvider(
 
     /** ETH transfers (value > 0) plus ERC-20 transfers, from Blockscout. */
     override suspend fun getHistory(address: String): List<TxRecord> = withContext(Dispatchers.IO) {
-        val api = explorerApi ?: throw UnsupportedOperationException(
+        val api = explorerApi
+        if (api == null && historyKey != null) {
+            val key = NodeRealHistory.cleanKey(historyKey.invoke()) ?: throw HistoryKeyException(
+                "${chain.label} has no free keyless history service. Add a free NodeReal API key to list it here (it is stored encrypted on this phone, never in the app's code). " +
+                    "Balance and sending work without it, and the block explorer shows the history too."
+            )
+            return@withContext NodeRealHistory.fetch(key, address) { url, body -> Http.exchange(url, "POST", body, "application/json") }
+        }
+        if (api == null) throw UnsupportedOperationException(
             "${chain.label} has no free public history service (the usual ones, such as BscScan, need an API key), so this app can't list its transactions itself. " +
                 "Your balance and sending still work; open the address in the block explorer to see its history."
         )
