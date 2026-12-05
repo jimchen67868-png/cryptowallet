@@ -202,8 +202,9 @@ class NodeRealHistoryTest {
 
     @Test fun proxyRejectionIsNotAKeyProblem() {
         for (code in listOf(401, 403)) {
-            try { NodeRealHistory.parse(code, "", me, proxyToken, true); fail() } catch (e: IOException) {
+            try { NodeRealHistory.parse(code, "", me, proxyToken, true); fail() } catch (e: Exception) {
                 assertFalse("must not offer the key dialog", e is HistoryKeyException)
+                assertTrue(e is IOException)
                 assertTrue(e.message!!.contains("proxy"))
             }
         }
