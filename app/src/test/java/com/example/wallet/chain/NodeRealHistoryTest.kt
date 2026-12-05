@@ -114,18 +114,18 @@ class NodeRealHistoryTest {
             if ("internal" in list) HttpResult(200, """{"error":{"code":-32602,"message":"invalid category"}}""")
             else HttpResult(200, ok(ext(other, me, "0x1")))
         }
-        val r = NodeRealHistory.fetch(key, me, post)
+        val r = NodeRealHistory.fetch(NodeRealHistory.direct(key), me, post)
         assertEquals(1, r.size)
         assertEquals(listOf(listOf("external", "internal", "20"), listOf("external", "20")), calls)
     }
 
     @Test fun errorMessagesNeverContainTheKey() {
         val boom = { _: String, _: String -> throw IOException("failed to connect to /bsc-mainnet.nodereal.io/v1/$key") }
-        try { NodeRealHistory.fetch(key, me, boom); fail() } catch (e: IOException) {
+        try { NodeRealHistory.fetch(NodeRealHistory.direct(key), me, boom); fail() } catch (e: IOException) {
             assertFalse(e.message!!.contains(key))
         }
         val rpc = { _: String, _: String -> HttpResult(200, """{"error":{"code":1,"message":"bad thing at /v1/$key"}}""") }
-        try { NodeRealHistory.fetch(key, me, rpc); fail() } catch (e: IOException) {
+        try { NodeRealHistory.fetch(NodeRealHistory.direct(key), me, rpc); fail() } catch (e: IOException) {
             assertFalse(e.message!!.contains(key))
         }
     }
@@ -176,8 +176,51 @@ class NodeRealHistoryTest {
 
     @Test fun holdingsFetchNeverLeaksTheKey() {
         val boom = { _: String, _: String -> throw IOException("failed /v1/$key") }
-        try { NodeRealHistory.fetchHoldings(key, me, boom); fail() } catch (e: IOException) { assertFalse(e.message!!.contains(key)) }
+        try { NodeRealHistory.fetchHoldings(NodeRealHistory.direct(key), me, boom); fail() } catch (e: IOException) { assertFalse(e.message!!.contains(key)) }
         val ok = { _: String, _: String -> HttpResult(200, holdings) }
-        assertEquals(2, NodeRealHistory.fetchHoldings(key, me, ok).size)
+        assertEquals(2, NodeRealHistory.fetchHoldings(NodeRealHistory.direct(key), me, ok).size)
+    }
+
+    // ---- proxy mode ----
+    private val proxyToken = "proxy-token-0123456789"
+    private val proxy = NodeRealHistory.viaProxy("https://wallet-nodereal.example.workers.dev/", proxyToken)
+
+    @Test fun proxyEndpointShape() {
+        assertEquals("https://wallet-nodereal.example.workers.dev/bsc", proxy.url)
+        assertEquals(mapOf("X-App-Token" to proxyToken), proxy.headers)
+        assertTrue(proxy.viaProxy)
+        assertFalse(NodeRealHistory.direct(key).viaProxy)
+        assertTrue(NodeRealHistory.direct(key).headers.isEmpty())
+    }
+
+    @Test fun proxyEndpointNeedsHttpsAndAToken() {
+        assertEquals(null, NodeRealHistory.proxyEndpoint("", ""))
+        assertEquals(null, NodeRealHistory.proxyEndpoint("http://x.example", "t"))
+        assertEquals(null, NodeRealHistory.proxyEndpoint("https://x.example", " "))
+        assertEquals("https://x.example/bsc", NodeRealHistory.proxyEndpoint("https://x.example", "t")!!.url)
+    }
+
+    @Test fun proxyRejectionIsNotAKeyProblem() {
+        for (code in listOf(401, 403)) {
+            try { NodeRealHistory.parse(code, "", me, proxyToken, true); fail() } catch (e: IOException) {
+                assertFalse("must not offer the key dialog", e is HistoryKeyException)
+                assertTrue(e.message!!.contains("proxy"))
+            }
+        }
+        val rpcKeyText = """{"error":{"code":-32000,"message":"invalid api key"}}"""
+        try { NodeRealHistory.parse(200, rpcKeyText, me, proxyToken, true); fail() } catch (e: Exception) {
+            assertFalse(e is HistoryKeyException)
+        }
+    }
+
+    @Test fun proxyFetchUsesTheProxyUrlAndNeverLeaksTheToken() {
+        var seen: String? = null
+        val okPost = { url: String, _: String -> seen = url; HttpResult(200, ok(ext(other, me, "0x1"))) }
+        assertEquals(1, NodeRealHistory.fetch(proxy, me, okPost).size)
+        assertEquals(proxy.url, seen)
+        val boom = { _: String, _: String -> throw IOException("failed, token $proxyToken") }
+        try { NodeRealHistory.fetch(proxy, me, boom); fail() } catch (e: IOException) { assertFalse(e.message!!.contains(proxyToken)) }
+        val holdingsOk = { _: String, _: String -> HttpResult(200, holdings) }
+        assertEquals(2, NodeRealHistory.fetchHoldings(proxy, me, holdingsOk).size)
     }
 }

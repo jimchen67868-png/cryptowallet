@@ -762,7 +762,8 @@ class WalletViewModel(
     }
 
     /** True if [chain]'s history can use an optional free NodeReal key entered in the app (BNB Chain mainnet). */
-    fun usesHistoryKey(chain: Chain): Boolean = chain == Chain.BNB && network == Network.MAINNET
+    fun usesHistoryKey(chain: Chain): Boolean =
+        chain == Chain.BNB && network == Network.MAINNET && com.example.wallet.chain.NodeRealHistory.proxyEndpoint() == null // with the build's proxy no key is typed in
 
     fun hasHistoryKey(): Boolean = explorerKeys.get(com.example.wallet.chain.NodeRealHistory.KEY_NAME) != null
 

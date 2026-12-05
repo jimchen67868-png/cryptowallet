@@ -61,8 +61,8 @@ class EthereumProvider(
     private val thor: ThorSwaps? = null,
     /** Optional NEAR Intents route (mainnet only). */
     private val near: NearIntentsRoute? = null,
-    /** Reads the user's optional NodeReal key (BNB Chain mainnet history only). Null on every other network. */
-    private val historyKey: (() -> String?)? = null,
+    /** Where to reach NodeReal for BNB Chain mainnet history and token list: the build's proxy, else the user's own key. Null elsewhere. */
+    private val nodeReal: (() -> NodeRealEndpoint?)? = null,
     /** Extra public RPC nodes, tried in order when [rpcUrl] refuses a request (see FailoverHttpService). */
     rpcFallbacks: List<String> = emptyList()
 ) : ChainProvider {
@@ -117,10 +117,10 @@ class EthereumProvider(
      * Any failure here just means no extra tokens; the normal list is unaffected.
      */
     private suspend fun discoverTokens(address: String, skip: Set<String>): List<TokenBalance> {
-        val key = NodeRealHistory.cleanKey(historyKey?.invoke()) ?: return emptyList()
+        val ep = nodeReal?.invoke() ?: return emptyList()
         val hidden = tokenStore.hidden(chain)
         val found = runCatching {
-            NodeRealHistory.fetchHoldings(key, address) { url, body -> Http.exchange(url, "POST", body, "application/json") }
+            NodeRealHistory.fetchHoldings(ep, address) { url, body -> Http.exchange(url, "POST", body, "application/json", ep.headers) }
         }.getOrNull() ?: return emptyList()
         val candidates = found
             .filter { it.address.lowercase() !in skip && it.address.lowercase() !in hidden && !NodeRealHistory.looksLikeSpam(it.symbol, it.name) }
@@ -189,12 +189,12 @@ class EthereumProvider(
     /** ETH transfers (value > 0) plus ERC-20 transfers, from Blockscout. */
     override suspend fun getHistory(address: String): List<TxRecord> = withContext(Dispatchers.IO) {
         val api = explorerApi
-        if (api == null && historyKey != null) {
-            val key = NodeRealHistory.cleanKey(historyKey.invoke()) ?: throw HistoryKeyException(
+        if (api == null && nodeReal != null) {
+            val ep = nodeReal.invoke() ?: throw HistoryKeyException(
                 "${chain.label} has no free keyless history service. Add a free NodeReal API key to list it here (it is stored encrypted on this phone, never in the app's code). " +
                     "Balance and sending work without it, and the block explorer shows the history too."
             )
-            return@withContext NodeRealHistory.fetch(key, address) { url, body -> Http.exchange(url, "POST", body, "application/json") }
+            return@withContext NodeRealHistory.fetch(ep, address) { url, body -> Http.exchange(url, "POST", body, "application/json", ep.headers) }
         }
         if (api == null) throw UnsupportedOperationException(
             "${chain.label} has no free public history service (the usual ones, such as BscScan, need an API key), so this app can't list its transactions itself. " +

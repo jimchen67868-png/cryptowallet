@@ -21,6 +21,9 @@ android {
         versionName = "0.1.0"
         buildConfigField("String", "ACROSS_PROXY_URL", quoted(envOrProperty("ACROSS_PROXY_URL")))
         buildConfigField("String", "ACROSS_PROXY_TOKEN", quoted(envOrProperty("ACROSS_PROXY_TOKEN")))
+        // Optional NodeReal proxy (BNB Chain history and token list). Same rule: the NodeReal key is never in the app, only this URL + token.
+        buildConfigField("String", "NODEREAL_PROXY_URL", quoted(envOrProperty("NODEREAL_PROXY_URL")))
+        buildConfigField("String", "NODEREAL_PROXY_TOKEN", quoted(envOrProperty("NODEREAL_PROXY_TOKEN")))
     }
 
     buildTypes {

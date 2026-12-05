@@ -1,5 +1,6 @@
 package com.example.wallet.chain
 
+import com.example.wallet.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -8,6 +9,12 @@ import java.math.BigInteger
 
 /** Thrown when BNB Chain history needs a NodeReal key (none saved, or NodeReal rejected it). The UI offers the key dialog. */
 class HistoryKeyException(message: String) : Exception(message)
+
+/**
+ * Where NodeReal requests go: either NodeReal directly with the user's own key in the URL, or our proxy (proxy/nodereal-worker.js),
+ * which holds the key server-side so nothing has to be typed in. [secret] is whatever must never appear in an error message.
+ */
+class NodeRealEndpoint(val url: String, val headers: Map<String, String>, val secret: String, val viaProxy: Boolean)
 
 /**
  * BNB Chain history through NodeReal's "Enhanced API" (nr_getTransactionByAddress). Blockchair has no BNB Chain and
@@ -27,6 +34,15 @@ internal object NodeRealHistory {
     fun cleanKey(raw: String?): String? = raw?.trim()?.takeIf { KEY_RE.matches(it) }
 
     fun endpoint(key: String) = "https://bsc-mainnet.nodereal.io/v1/$key"
+
+    fun direct(key: String) = NodeRealEndpoint(endpoint(key), emptyMap(), key, viaProxy = false)
+
+    fun viaProxy(baseUrl: String, token: String) =
+        NodeRealEndpoint(baseUrl.trimEnd('/') + "/bsc", mapOf("X-App-Token" to token), token, viaProxy = true)
+
+    /** The proxy built into this APK, or null if it was built without one (https only). */
+    fun proxyEndpoint(url: String = BuildConfig.NODEREAL_PROXY_URL, token: String = BuildConfig.NODEREAL_PROXY_TOKEN): NodeRealEndpoint? =
+        if (url.startsWith("https://") && token.isNotBlank()) viaProxy(url, token) else null
 
     fun requestBody(address: String, categories: List<String>): String =
         JSONObject()
@@ -49,15 +65,14 @@ internal object NodeRealHistory {
     private class RpcError(val msg: String) : Exception(msg)
 
     /** Newest transfers first (one page). Retries without "internal" transfers if the service refuses that category. */
-    fun fetch(key: String, address: String, post: (url: String, body: String) -> HttpResult): List<TxRecord> {
-        val url = endpoint(key)
+    fun fetch(ep: NodeRealEndpoint, address: String, post: (url: String, body: String) -> HttpResult): List<TxRecord> {
         fun call(categories: List<String>): List<TxRecord> {
             val r = try {
-                post(url, requestBody(address, categories))
+                post(ep.url, requestBody(address, categories))
             } catch (e: IOException) {
-                throw IOException(scrub("Could not reach NodeReal: ${e.message.orEmpty()}", key))
+                throw IOException(scrub("Could not reach NodeReal: ${e.message.orEmpty()}", ep.secret))
             }
-            return parse(r.status, r.body, address, key)
+            return parse(r.status, r.body, address, ep.secret, ep.viaProxy)
         }
         return try {
             call(listOf("external", "internal", "20"))
@@ -65,16 +80,17 @@ internal object NodeRealHistory {
             try {
                 call(listOf("external", "20"))
             } catch (e2: RpcError) {
-                throw IOException(scrub("NodeReal said: ${e2.msg}", key))
+                throw IOException(scrub("NodeReal said: ${e2.msg}", ep.secret))
             }
         }
     }
 
     /** Status and JSON-RPC error handling shared by every call; returns the "result" object, or null if there is none. */
-    private fun resultObject(status: Int, body: String, key: String): JSONObject? {
+    private fun resultObject(status: Int, body: String, key: String, viaProxy: Boolean = false): JSONObject? {
         when {
             status == 401 || status == 403 ->
-                throw HistoryKeyException("NodeReal rejected the key (HTTP $status). Check it in the NodeReal dashboard and enter it again.")
+                if (viaProxy) throw IOException("The history proxy rejected this app's token (HTTP $status). The build's NODEREAL_PROXY_TOKEN does not match the Worker's APP_TOKEN.")
+                else throw HistoryKeyException("NodeReal rejected the key (HTTP $status). Check it in the NodeReal dashboard and enter it again.")
             status == 429 -> throw IOException("NodeReal is rate limiting this key. Try again in a minute.")
             status !in 200..299 -> throw IOException("NodeReal returned HTTP $status.")
         }
@@ -82,7 +98,7 @@ internal object NodeRealHistory {
         root.optJSONObject("error")?.let { err ->
             val msg = scrub(err.optString("message", "unknown error"), key)
             val low = msg.lowercase()
-            if ("api key" in low || "apikey" in low || "unauthorized" in low || "invalid key" in low) {
+            if (!viaProxy && ("api key" in low || "apikey" in low || "unauthorized" in low || "invalid key" in low)) {
                 throw HistoryKeyException("NodeReal rejected the key: $msg")
             }
             throw RpcError(msg)
@@ -90,8 +106,8 @@ internal object NodeRealHistory {
         return root.optJSONObject("result")
     }
 
-    internal fun parse(status: Int, body: String, address: String, key: String): List<TxRecord> {
-        val transfers = resultObject(status, body, key)?.optJSONArray("transfers") ?: return emptyList()
+    internal fun parse(status: Int, body: String, address: String, key: String, viaProxy: Boolean = false): List<TxRecord> {
+        val transfers = resultObject(status, body, key, viaProxy)?.optJSONArray("transfers") ?: return emptyList()
         val me = address.lowercase()
         val out = ArrayList<TxRecord>()
         for (i in 0 until transfers.length()) {
@@ -115,21 +131,21 @@ internal object NodeRealHistory {
             .toString()
 
     /** First page (up to 50 tokens). */
-    fun fetchHoldings(key: String, address: String, post: (url: String, body: String) -> HttpResult): List<Holding> {
+    fun fetchHoldings(ep: NodeRealEndpoint, address: String, post: (url: String, body: String) -> HttpResult): List<Holding> {
         val r = try {
-            post(endpoint(key), holdingsBody(address))
+            post(ep.url, holdingsBody(address))
         } catch (e: IOException) {
-            throw IOException(scrub("Could not reach NodeReal: ${e.message.orEmpty()}", key))
+            throw IOException(scrub("Could not reach NodeReal: ${e.message.orEmpty()}", ep.secret))
         }
         return try {
-            parseHoldings(r.status, r.body, key)
+            parseHoldings(r.status, r.body, ep.secret, ep.viaProxy)
         } catch (e: RpcError) {
-            throw IOException(scrub("NodeReal said: ${e.msg}", key))
+            throw IOException(scrub("NodeReal said: ${e.msg}", ep.secret))
         }
     }
 
-    internal fun parseHoldings(status: Int, body: String, key: String): List<Holding> {
-        val details = resultObject(status, body, key)?.optJSONArray("details") ?: return emptyList()
+    internal fun parseHoldings(status: Int, body: String, key: String, viaProxy: Boolean = false): List<Holding> {
+        val details = resultObject(status, body, key, viaProxy)?.optJSONArray("details") ?: return emptyList()
         val out = ArrayList<Holding>()
         for (i in 0 until details.length()) {
             val o = details.optJSONObject(i) ?: continue

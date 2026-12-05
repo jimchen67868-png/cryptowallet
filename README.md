@@ -370,3 +370,14 @@ common scam, so found tokens are marked **(unverified)**, get no Swap or Send, a
 Swap/Send) and **Hide** (the scan will not bring it back). A rough name filter drops tokens that advertise a website or a claim; it can hide a real
 token (use Add token for that one) and cannot catch every scam. Without the key nothing changes. **Untested live**; the response shape follows
 NodeReal's docs (whose own example spells a field `tokenDecimails`; the parser ignores it and reads decimals from the contract).
+
+## NodeReal proxy (BNB Chain history and token list, no key typed in)
+`proxy/nodereal-worker.js` holds the NodeReal key server-side. It accepts only `POST /bsc` with one JSON-RPC request for `nr_getTransactionByAddress` or
+`nr_getTokenHoldings`, checks every field and forwards a rebuilt copy, so no other method, extra field or batch can pass through your key. It needs
+`X-App-Token`, scrubs the key from replies, and reports a refusal of its own key as 502 (never as a 401 the app could mistake for its own token).
+Secrets: `NODEREAL_API_KEY` (a NodeReal BNB Smart Chain mainnet key) and `APP_TOKEN` (a token of its own). Tests: `node --test nodereal-worker.test.mjs`.
+
+To switch the app to it, set a repository **variable** `NODEREAL_PROXY_URL` (`https://wallet-nodereal-proxy.YOURNAME.workers.dev`, https only) and a
+**secret** `NODEREAL_PROXY_TOKEN` (the same value as the Worker's `APP_TOKEN`) in GitHub (Settings -> Secrets and variables -> Actions), then run the
+workflow again. With them set, BNB history and the automatic token list work with nothing typed in; without them the app still offers the old
+"Enter NodeReal key" route. A proxy token inside a public repo's APK is extractable, so keep a Cloudflare rate-limit rule on the Worker.
