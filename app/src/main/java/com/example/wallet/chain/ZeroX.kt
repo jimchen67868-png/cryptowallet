@@ -82,8 +82,20 @@ class ZeroXProxyClient(
  * safety rests on the genuine Settler enforcing the slippage struct. Only ERC-20 to ERC-20 swaps (as captured) are enabled.
  */
 internal object ZeroXGuard {
-    /** AllowanceHolder per chain id. Base is confirmed by a real captured quote; add a chain only after capturing one for it. */
-    val ALLOWANCE_HOLDER: Map<Long, String> = mapOf(8453L to "0x0000000000001ff3684f28c67538d4d072c22734")
+    /**
+     * AllowanceHolder per chain id. 0x's Settler README lists 0x0000000000001fF3684f28c67538d4D072C22734 for every chain that supports the
+     * Cancun hardfork, including all five below. Base is also confirmed by a real captured quote; the others are pinned from that official
+     * list only, and the guard fails closed (a quote whose `to` differs is refused), so a wrong pin could only disable 0x there, never
+     * redirect funds. Add a chain only if 0x lists it for this address.
+     */
+    private const val CANCUN_ALLOWANCE_HOLDER = "0x0000000000001ff3684f28c67538d4d072c22734"
+    val ALLOWANCE_HOLDER: Map<Long, String> = mapOf(
+        1L to CANCUN_ALLOWANCE_HOLDER,      // Ethereum
+        8453L to CANCUN_ALLOWANCE_HOLDER,   // Base (captured)
+        42161L to CANCUN_ALLOWANCE_HOLDER,  // Arbitrum
+        137L to CANCUN_ALLOWANCE_HOLDER,    // Polygon
+        56L to CANCUN_ALLOWANCE_HOLDER      // BNB Chain
+    )
 
     /** 0x's Settler registry (same address on every chain per 0x's docs): ownerOf(2) / prev(2) = the current / previous taker-submitted Settler. */
     const val DEPLOYER = "0x00000000000004533fe15556b1e086bb1a72ceae"

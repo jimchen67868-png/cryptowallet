@@ -136,17 +136,26 @@ class ZeroXTest {
         assertNull(ZeroXGuard.settlerOf("0x1234"))
     }
 
+    // The only capture is from Base, so this shows the pins work per chain, not that quotes from the other chains were seen.
+    @Test fun theSameChecksApplyOnEveryPinnedChain() {
+        for (id in ZeroXGuard.ALLOWANCE_HOLDER.keys) assertNull("chain $id", validate(chainId = id))
+        val elsewhere = ZeroXQuote(q.buyAmount, q.minBuyAmount, q.sellAmount, q.sellToken, q.buyToken, q.allowanceTarget, "0x" + "ab".repeat(20), q.data, q.value)
+        for (id in ZeroXGuard.ALLOWANCE_HOLDER.keys) assertTrue("chain $id", validate(elsewhere, chainId = id)!!.contains("Unexpected 0x contract"))
+    }
+
     @Test fun refusesAnythingThatDoesNotMatchTheRequest() {
         assertTrue(validate(amountIn = BigInteger("2000000000000000"))!!.contains("does not match"))
         assertTrue(validate(from = usdc, to = weth)!!.contains("does not match"))
-        assertTrue(validate(chainId = 1L)!!.contains("not enabled"))
+        assertTrue(validate(chainId = 10L)!!.contains("not enabled")) // Optimism: not pinned
+        assertTrue(validate(chainId = 43114L)!!.contains("not enabled"))
         assertTrue(validate(from = SwapAsset(null, "ETH", 18))!!.contains("ERC-20"))
         assertTrue(validate(to = SwapAsset(null, "ETH", 18))!!.contains("ERC-20"))
         assertTrue(validate(user = "0x123")!!.contains("Invalid wallet"))
     }
 
-    @Test fun onlyBaseIsPinned() {
-        assertEquals(setOf(8453L), ZeroXGuard.ALLOWANCE_HOLDER.keys)
+    @Test fun theFiveMainnetsArePinnedToTheCancunAllowanceHolder() {
+        assertEquals(setOf(1L, 8453L, 42161L, 137L, 56L), ZeroXGuard.ALLOWANCE_HOLDER.keys)
+        for ((_, h) in ZeroXGuard.ALLOWANCE_HOLDER) assertEquals(holder, h)
         assertEquals(holder, ZeroXGuard.ALLOWANCE_HOLDER[base])
         assertEquals("0x00000000000004533fe15556b1e086bb1a72ceae", ZeroXGuard.DEPLOYER)
     }

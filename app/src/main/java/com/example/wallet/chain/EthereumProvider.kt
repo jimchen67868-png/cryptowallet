@@ -346,9 +346,12 @@ class EthereumProvider(
                 Function(name, listOf(arg), listOf<TypeReference<*>>(TypeReference.create(Address::class.java)))
             ).firstOrNull()?.value as? String
         }.getOrNull()
-        // ownerOf(2) = the current taker-submitted Settler; prev(2) = the previous one, which 0x's API may still return during a changeover.
+        // ownerOf(2) = the current taker-submitted Settler. 0x's docs: if it reverts, Settler is paused and nothing must be signed.
+        // prev(2) = the previous Settler, which 0x's API may still return during a changeover ("dwell" period).
         val two = BigInteger.valueOf(2)
-        return listOfNotNull(query("ownerOf", Uint256(two)), query("prev", Uint128(two))).any { it.equals(target, ignoreCase = true) }
+        val current = query("ownerOf", Uint256(two)) ?: return false
+        if (current.equals(target, ignoreCase = true)) return true
+        return query("prev", Uint128(two))?.equals(target, ignoreCase = true) == true
     }
 
     /** A fresh 0x quote that has passed every check, or an exception saying which one failed. */

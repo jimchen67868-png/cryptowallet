@@ -47,6 +47,10 @@ class AppContainer(context: Context) {
     /** Optional API keys the user types in (encrypted on the device, never in the repo or the APK). */
     val explorerKeys = ExplorerKeyStore(context)
 
+    /** 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy). */
+    private val zeroXClient: com.example.wallet.chain.ZeroXProxyClient? =
+        com.example.wallet.chain.ZeroXProxyClient().takeIf { it.isConfigured }
+
     // Custom tokens are stored per network so testnet contracts never leak into mainnet.
     private val testnetTokens = TokenStore(context)
     private val mainnetTokens = TokenStore(context, "main:")
@@ -122,7 +126,8 @@ class AppContainer(context: Context) {
                 swapNetworkId = 1,
                 bridgeRoutes = AcrossRoutes.MAINNET,
                 thor = com.example.wallet.chain.ThorSwaps(),
-                near = com.example.wallet.chain.NearIntentsRoute()
+                near = com.example.wallet.chain.NearIntentsRoute(),
+                zeroX = zeroXClient
             ),
             BitcoinProvider(
                 apiBase = "https://mempool.space/api",
@@ -143,14 +148,13 @@ class AppContainer(context: Context) {
             evm(Chain.BASE, "https://base-rpc.publicnode.com", 8453L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BASE, "https://base.blockscout.com/api/v2", "https://basescan.org/tx/", 8453, bridgeRoutes = AcrossRoutes.MAINNET,
                 thor = com.example.wallet.chain.ThorSwaps(), near = com.example.wallet.chain.NearIntentsRoute(),
-                // 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy).
-                zeroX = com.example.wallet.chain.ZeroXProxyClient().takeIf { it.isConfigured }),
+                zeroX = zeroXClient),
             evm(Chain.ARB, "https://arbitrum-one-rpc.publicnode.com", 42161L, mainnetTokens, false,
                 "Mainnet", EvmTokens.ARBITRUM, "https://arbitrum.blockscout.com/api/v2", "https://arbiscan.io/tx/", 42161, bridgeRoutes = AcrossRoutes.MAINNET,
-                near = com.example.wallet.chain.NearIntentsRoute()),
+                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient),
             evm(Chain.POL, "https://polygon-bor-rpc.publicnode.com", 137L, mainnetTokens, false,
                 "Mainnet", EvmTokens.POLYGON, "https://polygon.blockscout.com/api/v2", "https://polygonscan.com/tx/", 137, bridgeRoutes = AcrossRoutes.MAINNET,
-                near = com.example.wallet.chain.NearIntentsRoute()),
+                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient),
             evm(Chain.BNB, "https://bsc-rpc.publicnode.com", 56L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps(),
                 near = com.example.wallet.chain.NearIntentsRoute(),
@@ -161,7 +165,8 @@ class AppContainer(context: Context) {
                             ?.let(com.example.wallet.chain.NodeRealHistory::direct)
                 },
                 // publicnode sometimes answers "Archive requests require a personal token"; these are BNB Chain's own public nodes.
-                rpcFallbacks = listOf("https://bsc-dataseed.bnbchain.org", "https://bsc-dataseed.defibit.io", "https://bsc-dataseed.ninicoin.io"))
+                rpcFallbacks = listOf("https://bsc-dataseed.bnbchain.org", "https://bsc-dataseed.defibit.io", "https://bsc-dataseed.ninicoin.io"),
+                zeroX = zeroXClient)
         )
     }
 

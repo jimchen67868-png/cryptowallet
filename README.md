@@ -382,9 +382,9 @@ To switch the app to it, set a repository **variable** `NODEREAL_PROXY_URL` (`ht
 workflow again. With them set, BNB history and the automatic token list work with nothing typed in; without them the app still offers the old
 "Enter NodeReal key" route. A proxy token inside a public repo's APK is extractable, so keep a Cloudflare rate-limit rule on the Worker.
 
-## 0x as a swap venue (Base mainnet, ERC-20 to ERC-20)
+## 0x as a swap venue (Ethereum, Base, Arbitrum, Polygon, BNB Chain; ERC-20 to ERC-20)
 With the 0x proxy deployed (see "0x proxy" above) and a repository **variable** `ZEROX_PROXY_URL` plus a **secret** `ZEROX_PROXY_TOKEN` (same value as the
-Worker's `APP_TOKEN`) set in GitHub, Base swaps between two ERC-20 tokens ask both ParaSwap and 0x and use the better output. A venue that fails, or whose
+Worker's `APP_TOKEN`) set in GitHub, swaps between two ERC-20 tokens on those five chains ask both ParaSwap and 0x and use the better output. A venue that fails, or whose
 transaction fails the checks below, simply drops out. Everything else (native ETH, other chains, tokens not on Base) stays on ParaSwap.
 
 What is checked before anything is signed (`ZeroXGuard`, decoded from a real captured quote in `app/src/test/resources/zerox/`; the only edit to the
@@ -397,5 +397,16 @@ Settler reverting unless your address receives at least the minimum.
 
 **Untested live.** Open points: (1) the capture was made at 0x's default 1% slippage; the app asks for 0.5% (`slippageBps=50`), so capture one more quote with
 that parameter to confirm 0x honours it (the guard will refuse a quote whose minimum is looser than 0.5%); (2) the on-chain registry check is not unit-tested
-(it needs a node); (3) only Base is enabled because only Base has been captured: another chain needs its own captured quote and its AllowanceHolder address
-checked against 0x's docs before it is added to `ZeroXGuard.ALLOWANCE_HOLDER`.
+(it needs a node); (3) all five chains use the one AllowanceHolder address that 0x's Settler README lists for Cancun-hardfork chains (Ethereum, Polygon, Base, Arbitrum
+and BNB are in that list), but only Base has a captured quote; the other four are pinned from the official list. The guard fails closed, so a wrong pin could only
+turn 0x off on that chain. Capture one quote per chain (same curl, other `chainId` and token addresses) to confirm. If 0x's `ownerOf(2)` registry call reverts (0x
+documents that as "Settler is paused"), the app refuses to sign.
+
+### 0x cross-chain (beta): priced through the proxy, not signed by the app yet
+The proxy Worker also forwards `GET /cross-chain/quotes` (0x Cross-Chain API, beta) with the same strict style: numeric chain ids from the five chains only (origin and
+destination must differ), token and wallet addresses, `sellAmount`, `sortQuotesBy` (`speed` or `price`), optional `slippageBps` and `maxNumQuotes`. Fees, bridge lists and
+Solana options are refused. The app cannot execute these yet: the origin transaction goes to 0x's bridge contracts and its call data needs its own guard, written against a real
+captured response (the same rule as for every other route). Capture one with:
+```
+curl -s -H "X-App-Token: $ZTOKEN" "$ZPROXY/cross-chain/quotes?originChain=8453&destinationChain=42161&sellToken=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&buyToken=0xaf88d065e77c8cC2239327C5EDb3A432268e5831&sellAmount=10000000&originAddress=0xYOUR_ADDRESS&destinationAddress=0xYOUR_ADDRESS&sortQuotesBy=price&maxNumQuotes=3&slippageBps=50" | tee zerox-cross.json | jq .
+```

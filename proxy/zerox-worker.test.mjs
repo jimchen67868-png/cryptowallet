@@ -21,7 +21,12 @@ const req = (method, path, { token = ENV.APP_TOKEN, headers = {} } = {}) =>
   new Request("https://proxy.example" + path, { method, headers: { ...(token === null ? {} : { "x-app-token": token }), ...headers } });
 const get = (path, opts) => req("GET", path, opts);
 
-test("route(): exactly the two allowance-holder calls, GET only", () => {
+test("route(): exactly the two allowance-holder calls and the cross-chain quote, GET only", () => {
+  assert.equal(route("GET", "/cross-chain/quotes"), "/cross-chain/quotes");
+  assert.equal(route("POST", "/cross-chain/quotes"), null);
+  assert.equal(route("GET", "/cross-chain/quotes/"), null);
+  assert.equal(route("GET", "/cross-chain/stream-quotes"), null);
+  assert.equal(route("GET", "/cross-chain/tx-history-beta"), null);
   assert.equal(route("GET", "/swap/allowance-holder/price"), "/swap/allowance-holder/price");
   assert.equal(route("GET", "/swap/allowance-holder/quote"), "/swap/allowance-holder/quote");
   const no = [["POST", "/swap/allowance-holder/quote"], ["GET", "/swap/permit2/quote"], ["GET", "/swap/permit2/price"], ["GET", "/swap/allowance-holder/quote/"],
@@ -85,11 +90,11 @@ test("checkQuery(): parameters that could redirect or charge are refused, not dr
     `${GOOD}&swapFeeRecipient=${A}`, `${GOOD}&recipient=${A}`, `${GOOD}&txOrigin=${A}`, `${GOOD}&swapFeeBps=100`, `${GOOD}&excludedSources=X`,
     `${GOOD}&sellEntireBalance=true`, `${GOOD}&apikey=1`, `${GOOD}&taker=${A}`, // taker repeated
   ];
-  for (const q of bad) assert.ok(checkQuery(new URLSearchParams(q)).error, q);
+  for (const q of bad) assert.ok(checkQuery("/swap/allowance-holder/quote", new URLSearchParams(q)).error, q);
 });
 
 test("checkQuery(): value checks and required parameters", () => {
-  const ok = (q) => !checkQuery(new URLSearchParams(q)).error;
+  const ok = (q) => !checkQuery("/swap/allowance-holder/quote", new URLSearchParams(q)).error;
   assert.ok(ok(GOOD));
   assert.ok(!ok(GOOD.replace("chainId=8453", "chainId=10")));        // unsupported chain
   assert.ok(!ok(GOOD.replace("chainId=8453", "chainId=08453")));
@@ -126,4 +131,43 @@ test("tokensMatch is exact", async () => {
   assert.equal(await tokensMatch("a", "a"), true);
   assert.equal(await tokensMatch("a", "b"), false);
   assert.equal(await tokensMatch("", "x"), false);
+});
+
+// ---- 0x Cross-Chain API (beta) ----
+const CROSS = `originChain=8453&destinationChain=42161&sellToken=${A}&buyToken=${B}&sellAmount=10000000&originAddress=${T}&sortQuotesBy=price`;
+
+test("cross-chain quote: forwarded with the key but WITHOUT the swap version header", async () => {
+  const r = await handle(get(`/cross-chain/quotes?${CROSS}&slippageBps=50&maxNumQuotes=3&destinationAddress=${T}`), ENV);
+  assert.equal(r.status, 200);
+  const { url, init } = calls[0];
+  assert.equal(url, `https://api.0x.org/cross-chain/quotes?originChain=8453&destinationChain=42161&sellToken=${A}&buyToken=${B}&sellAmount=10000000&originAddress=${T}&sortQuotesBy=price&slippageBps=50&maxNumQuotes=3&destinationAddress=${T}`);
+  assert.equal(init.headers["0x-api-key"], ENV.ZEROX_API_KEY);
+  assert.equal(init.headers["0x-version"], undefined);
+  assert.equal(init.redirect, "manual");
+});
+
+test("cross-chain: needs the token, and fees, bridge lists and Solana options are refused", async () => {
+  assert.equal((await handle(get(`/cross-chain/quotes?${CROSS}`, { token: "wrong" }), ENV)).status, 401);
+  for (const extra of [`feeBps=100`, `feeRecipient=${A}`, `feeToken=${A}`, `includedBridges=x`, `excludedBridges=x`, `excludedSwapSources=x`,
+    `gasPayer=${A}`, `solanaEphemeralSignerPubkey=x`, `taker=${T}`, `chainId=8453`, `maxNumQuotes=11`, `maxNumQuotes=0`, `sortQuotesBy=other`, `slippageBps=10001`]) {
+    const r = await handle(get(`/cross-chain/quotes?${CROSS}&${extra}`), ENV);
+    assert.equal(r.status, 400, extra);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("checkQuery(): cross-chain values and required parameters", () => {
+  const c = (q) => checkQuery("/cross-chain/quotes", new URLSearchParams(q));
+  assert.ok(!c(CROSS).error);
+  assert.ok(!c(CROSS.replace("originChain=8453", "originChain=1")).error);
+  assert.ok(c(CROSS.replace("originChain=8453", "originChain=base")).error);       // names are refused, ids only
+  assert.ok(c(CROSS.replace("originChain=8453", "originChain=10")).error);          // unsupported chain
+  assert.ok(c(CROSS.replace("destinationChain=42161", "destinationChain=8453")).error); // same chain
+  assert.ok(c(CROSS.replace(`originAddress=${T}`, "originAddress=0x123")).error);
+  assert.ok(c(CROSS.replace("sellAmount=10000000", "sellAmount=0")).error);
+  for (const k of ["originChain", "destinationChain", "sellToken", "buyToken", "sellAmount", "originAddress", "sortQuotesBy"]) {
+    const without = CROSS.split("&").filter((p) => !p.startsWith(k + "=")).join("&");
+    assert.ok(c(without).error, "missing " + k);
+  }
+  assert.ok(c(CROSS + "&sortQuotesBy=speed").error); // repeated
 });
