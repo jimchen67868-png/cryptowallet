@@ -72,3 +72,28 @@ curl -s -H "X-App-Token: $ZTOKEN" "$ZPROXY/swap/allowance-holder/quote?chainId=8
 This prices one swap and sends nothing. **The app does not use this Worker yet.** The next step is to build the app side against a real
 quote: paste `zerox-quote.json` back (it holds no secrets: only your public address, token addresses and calldata) so the transaction guard
 can be written and tested against the real response, the way the LI.FI guard was.
+
+## Rango proxy (cross-chain and same-chain routes)
+`rango-worker.js` is a fourth Worker, for Rango's Basic API. Rango authenticates with an `apiKey` query parameter, so the key lives in the Worker.
+It forwards only `GET /basic/quote` and `GET /basic/swap`, adds the key itself, scrubs the key from anything Rango sends back, and needs
+`X-App-Token`. Only these query parameters pass, each strictly checked: `from`, `to` (Rango asset names such as `BSC.BNB` or
+`BSC.USDT--0x...`), `amount` (digits, base units), optional `slippage` (above 0, at most 5), and for `/basic/swap` also `fromAddress`,
+`toAddress` and `disableEstimate`. Anything else (referrer fee, messaging protocols that need the user's IP, swapper lists, infinite approve) is
+refused with 400. Secrets: `RANGO_API_KEY` and `APP_TOKEN` (a token of its own). Optional variable `RANGO_BASE`:
+`https://api.rango.exchange` (default; for a private key) or `https://public-api.rango.exchange` (Rango's public TEST key, for testing only).
+Tests: `node --test rango-worker.test.mjs`.
+
+Get a key from Rango's docs ("get your API key", docs.rango.exchange; production keys are requested from Rango). Do not copy any key from
+their examples into this repo. Deploy as for the 0x Worker, then capture one quote and one swap response (they price and build a transaction;
+nothing is signed or sent):
+```
+export RPROXY=https://wallet-rango-proxy.YOURNAME.workers.dev
+export RTOKEN=the_token_you_made
+BSCUSDC='BSC.USDC--0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d'
+BSCUSDT='BSC.USDT--0x55d398326f99059fF775485246999027B3197955'
+curl -s -H "X-App-Token: $RTOKEN" "$RPROXY/basic/quote?from=$BSCUSDC&to=$BSCUSDT&amount=10000000000000000&slippage=1" | tee rango-quote.json | jq .
+curl -s -H "X-App-Token: $RTOKEN" "$RPROXY/basic/swap?from=$BSCUSDC&to=$BSCUSDT&amount=10000000000000000&slippage=1&fromAddress=0xYOUR_BNB_ADDRESS&toAddress=0xYOUR_BNB_ADDRESS&disableEstimate=true" | tee rango-swap.json | jq .
+```
+**The app does not use this Worker yet.** Rango returns transactions that go to many different contracts depending on the route, so the transaction
+guard is the hard part (much harder than for 0x or ParaSwap). It has to be written and tested against real responses, which is why the next step
+is to paste `rango-quote.json` and `rango-swap.json` back.
