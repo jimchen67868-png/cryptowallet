@@ -53,3 +53,22 @@ curl -s -X POST "$PROXY/v1/quotes" -H "X-App-Token: $APP_TOKEN" -H "Content-Type
 dashboard.relay.link, no review). It forwards only `POST /quote/v2` and `GET /intents/status/v3?requestId=0x...`, adds the key as
 `x-api-key`, defaults to the TESTNET API (`RELAY_BASE` selects mainnet), and needs `X-App-Token` like the Across one. Secrets:
 `RELAY_API_KEY` and `APP_TOKEN`. Tests: `node --test relay-worker.test.mjs`. The app currently calls Relay's testnet API directly without a key (it worked keyless when the quote was captured), so this Worker is only needed if Relay starts requiring a key there; the app side for using it is not wired in.
+
+## 0x proxy (swap quotes)
+`zerox-worker.js` is a third Worker, for the 0x Swap API v2 (it needs an API key in the `0x-api-key` header; get one at dashboard.0x.org,
+and check what its free tier allows before relying on it). It forwards only `GET /swap/allowance-holder/price` and
+`GET /swap/allowance-holder/quote` to `https://api.0x.org`, adds the key and `0x-version: v2` itself, and needs `X-App-Token` like the others.
+Only these query parameters pass, each strictly checked: `chainId` (1, 8453, 42161, 137, 56), `sellToken`, `buyToken`, `taker` (0x addresses),
+`sellAmount` (digits, base units) and optional `slippageBps` (0-10000). Anything else, such as a fee recipient or a different recipient, is
+refused with 400 and never forwarded. Secrets: `ZEROX_API_KEY` and `APP_TOKEN` (use a different token from the Across one).
+Tests: `node --test zerox-worker.test.mjs`.
+
+Deploy as in steps 3-5 above (new Worker, e.g. `wallet-zerox-proxy`, paste `zerox-worker.js`, add the two secrets), then check, replacing the values:
+```
+export ZPROXY=https://wallet-zerox-proxy.YOURNAME.workers.dev
+export ZTOKEN=the_token_you_made
+curl -s -H "X-App-Token: $ZTOKEN" "$ZPROXY/swap/allowance-holder/quote?chainId=8453&sellToken=0x4200000000000000000000000000000000000006&buyToken=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&sellAmount=1000000000000000&taker=0xYOUR_BASE_ADDRESS" | tee zerox-quote.json | jq .
+```
+This prices one swap and sends nothing. **The app does not use this Worker yet.** The next step is to build the app side against a real
+quote: paste `zerox-quote.json` back (it holds no secrets: only your public address, token addresses and calldata) so the transaction guard
+can be written and tested against the real response, the way the LI.FI guard was.
