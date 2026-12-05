@@ -361,3 +361,12 @@ in `/prices`, so the app's request was ignoring it and the API could return a sp
 that the guard refuses, correctly, because it only knows how to check `swapExactAmountIn`. The request now sends
 `includeContractMethods=swapExactAmountIn`. The guard error also names the function selector and data length (never the arguments), so a
 different rejected method can be identified. **Untested live.**
+
+### Automatic token list (BNB Chain mainnet, optional)
+BNB Chain has no keyless token indexer, so with the optional NodeReal key saved (History screen -> Enter NodeReal key) the BNB card also lists
+tokens the address holds that are not on the built-in list (`nr_getTokenHoldings`, first 50, at most 30 checked). NodeReal's answer is only a list
+of candidates: decimals and balance are read from each token contract, and only balances above zero are shown. Unsolicited "airdrop" tokens are a
+common scam, so found tokens are marked **(unverified)**, get no Swap or Send, and have two buttons: **Trust** (adds it like Add token, enabling
+Swap/Send) and **Hide** (the scan will not bring it back). A rough name filter drops tokens that advertise a website or a claim; it can hide a real
+token (use Add token for that one) and cannot catch every scam. Without the key nothing changes. **Untested live**; the response shape follows
+NodeReal's docs (whose own example spells a field `tokenDecimails`; the parser ignores it and reads decimals from the contract).

@@ -21,7 +21,9 @@ data class TokenBalance(
     val symbol: String,
     val balance: BigDecimal,
     val decimals: Int,
-    val removable: Boolean = false
+    val removable: Boolean = false,
+    /** Found by the optional token scan (not on the built-in list, not added by the user): shown as unverified, no Swap/Send until trusted. */
+    val discovered: Boolean = false
 )
 
 enum class TxDirection { IN, OUT, SELF }

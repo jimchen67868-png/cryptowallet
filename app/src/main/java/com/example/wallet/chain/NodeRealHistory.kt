@@ -70,7 +70,8 @@ internal object NodeRealHistory {
         }
     }
 
-    internal fun parse(status: Int, body: String, address: String, key: String): List<TxRecord> {
+    /** Status and JSON-RPC error handling shared by every call; returns the "result" object, or null if there is none. */
+    private fun resultObject(status: Int, body: String, key: String): JSONObject? {
         when {
             status == 401 || status == 403 ->
                 throw HistoryKeyException("NodeReal rejected the key (HTTP $status). Check it in the NodeReal dashboard and enter it again.")
@@ -86,7 +87,11 @@ internal object NodeRealHistory {
             }
             throw RpcError(msg)
         }
-        val transfers = root.optJSONObject("result")?.optJSONArray("transfers") ?: return emptyList()
+        return root.optJSONObject("result")
+    }
+
+    internal fun parse(status: Int, body: String, address: String, key: String): List<TxRecord> {
+        val transfers = resultObject(status, body, key)?.optJSONArray("transfers") ?: return emptyList()
         val me = address.lowercase()
         val out = ArrayList<TxRecord>()
         for (i in 0 until transfers.length()) {
@@ -95,6 +100,62 @@ internal object NodeRealHistory {
         }
         return out
     }
+
+    // ---- token discovery (nr_getTokenHoldings) ----
+
+    /** One token NodeReal says [address] holds. Everything here is a claim to verify on chain; the balance is deliberately not read. */
+    class Holding(val address: String, val symbol: String, val name: String)
+
+    private val ADDRESS_RE = Regex("^0x[0-9a-fA-F]{40}$")
+
+    fun holdingsBody(address: String): String =
+        JSONObject()
+            .put("jsonrpc", "2.0").put("id", 1).put("method", "nr_getTokenHoldings")
+            .put("params", JSONArray().put(address).put("0x1").put("0x32"))
+            .toString()
+
+    /** First page (up to 50 tokens). */
+    fun fetchHoldings(key: String, address: String, post: (url: String, body: String) -> HttpResult): List<Holding> {
+        val r = try {
+            post(endpoint(key), holdingsBody(address))
+        } catch (e: IOException) {
+            throw IOException(scrub("Could not reach NodeReal: ${e.message.orEmpty()}", key))
+        }
+        return try {
+            parseHoldings(r.status, r.body, key)
+        } catch (e: RpcError) {
+            throw IOException(scrub("NodeReal said: ${e.msg}", key))
+        }
+    }
+
+    internal fun parseHoldings(status: Int, body: String, key: String): List<Holding> {
+        val details = resultObject(status, body, key)?.optJSONArray("details") ?: return emptyList()
+        val out = ArrayList<Holding>()
+        for (i in 0 until details.length()) {
+            val o = details.optJSONObject(i) ?: continue
+            val addr = o.optString("tokenAddress", "")
+            if (!ADDRESS_RE.matches(addr)) continue
+            out.add(Holding(addr, o.optString("tokenSymbol", ""), o.optString("tokenName", "")))
+        }
+        return out
+    }
+
+    private val SPAM_MARKERS = listOf(
+        "http", "www.", ".com", ".io", ".org", ".net", ".xyz", ".co", ".in", ".app", "t.me", "claim", "airdrop", "visit", "reward", "voucher", "bonus"
+    )
+
+    /**
+     * Rough filter for the unsolicited "airdrop" tokens that advertise a website or a claim. A heuristic only: it can hide a real
+     * token (add that one by hand) and cannot catch every scam, which is why found tokens are shown as unverified.
+     */
+    fun looksLikeSpam(symbol: String, name: String): Boolean {
+        val s = "$symbol $name".lowercase()
+        return SPAM_MARKERS.any { it in s } || symbol.isBlank()
+    }
+
+    /** A short, printable symbol for display. */
+    fun cleanSymbol(raw: String): String =
+        raw.filter { it.isLetterOrDigit() || it in "-_+$" }.take(12).ifBlank { "TOKEN" }
 
     private fun record(o: JSONObject, me: String): TxRecord? {
         val category = o.optString("category", "")

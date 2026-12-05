@@ -26,6 +26,17 @@ class TokenStore(context: Context, private val namespace: String = "") {
         save(chain, current + token)
     }
 
+    /** Contracts the user hid from the automatic token scan (lower case). */
+    fun hidden(chain: Chain): Set<String> = runCatching {
+        val a = JSONArray(prefs.getString("hidden:" + key(chain), "[]"))
+        (0 until a.length()).map { a.getString(it).lowercase() }.toSet()
+    }.getOrDefault(emptySet())
+
+    fun hide(chain: Chain, address: String) {
+        val all = hidden(chain) + address.lowercase()
+        prefs.edit().putString("hidden:" + key(chain), JSONArray(all.toList()).toString()).apply()
+    }
+
     fun remove(chain: Chain, address: String) =
         save(chain, list(chain).filterNot { it.address.equals(address, ignoreCase = true) })
 

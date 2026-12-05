@@ -94,7 +94,7 @@ class EthereumProvider(
         val custom = tokenStore.list(chain)
         val customKeys = custom.map { it.address.lowercase() }.toSet()
         val all = (custom + knownTokens.filter { it.address.lowercase() !in customKeys })
-        coroutineScope {
+        val base = coroutineScope {
             all.map { t ->
                 async {
                     runCatching {
@@ -103,6 +103,40 @@ class EthereumProvider(
                         // Known tokens are hidden at zero; tokens the user added always show.
                         if (bal.signum() == 0 && !isCustom) null
                         else TokenBalance(t.address, t.symbol, bal, t.decimals, removable = isCustom)
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+        }
+        base + discoverTokens(address, all.map { it.address.lowercase() }.toSet())
+    }
+
+    /**
+     * Optional scan (BNB Chain mainnet, needs the user's NodeReal key): tokens the address holds that are not on the list yet.
+     * NodeReal's answer is only a list of candidates. The decimals and the balance are read from the token contract itself, and
+     * only a balance above zero is shown. Found tokens are marked unverified and get no Swap/Send until the user trusts them.
+     * Any failure here just means no extra tokens; the normal list is unaffected.
+     */
+    private suspend fun discoverTokens(address: String, skip: Set<String>): List<TokenBalance> {
+        val key = NodeRealHistory.cleanKey(historyKey?.invoke()) ?: return emptyList()
+        val hidden = tokenStore.hidden(chain)
+        val found = runCatching {
+            NodeRealHistory.fetchHoldings(key, address) { url, body -> Http.exchange(url, "POST", body, "application/json") }
+        }.getOrNull() ?: return emptyList()
+        val candidates = found
+            .filter { it.address.lowercase() !in skip && it.address.lowercase() !in hidden && !NodeRealHistory.looksLikeSpam(it.symbol, it.name) }
+            .distinctBy { it.address.lowercase() }
+            .take(30)
+        return coroutineScope {
+            candidates.map { h ->
+                async {
+                    runCatching {
+                        val dec = (callContract(h.address, DECIMALS_FN).firstOrNull()?.value as? BigInteger)?.toInt()
+                        if (dec == null || dec !in 0..36) null
+                        else {
+                            val raw = balanceOf(h.address, address)
+                            if (raw.signum() == 0) null
+                            else TokenBalance(h.address, NodeRealHistory.cleanSymbol(h.symbol), BigDecimal(raw).movePointLeft(dec), dec, removable = true, discovered = true)
+                        }
                     }.getOrNull()
                 }
             }.awaitAll().filterNotNull()
@@ -120,7 +154,11 @@ class EthereumProvider(
         }
     }
 
-    override fun removeToken(id: String) = tokenStore.remove(chain, id)
+    /** Removes a token the user added, or hides one the scan found (so the scan does not bring it back). */
+    override fun removeToken(id: String) {
+        tokenStore.remove(chain, id)
+        tokenStore.hide(chain, id)
+    }
 
     private fun balanceOf(token: String, owner: String): BigInteger {
         val fn = Function(

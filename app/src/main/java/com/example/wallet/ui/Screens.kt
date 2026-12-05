@@ -293,8 +293,12 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                             ) {
                                 val tokenUsd = vm.priceOf(acc.chain, t.id)
                                     ?.let { "  ≈ ${formatUsd(t.balance.toDouble() * it)}" }.orEmpty()
-                                Text("${t.symbol}  ${t.balance.stripTrailingZeros().toPlainString()}$tokenUsd")
+                                Text("${t.symbol}${if (t.discovered) " (unverified)" else ""}  ${t.balance.stripTrailingZeros().toPlainString()}$tokenUsd")
                                 Row {
+                                    if (t.discovered) {
+                                        TextButton(onClick = { vm.addToken(acc.chain, t.id) }, enabled = !vm.sending) { Text("Trust") }
+                                        TextButton(onClick = { vm.removeToken(acc.chain, t.id) }) { Text("Hide") }
+                                    } else {
                                     if (vm.providers.first { it.chain == acc.chain }.supportsSwap) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t)) }) { Text("Swap") }
                                     }
@@ -303,6 +307,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                     }
                                     if (t.removable) {
                                         TextButton(onClick = { vm.removeToken(acc.chain, t.id) }) { Text("Remove") }
+                                    }
                                     }
                                 }
                             }

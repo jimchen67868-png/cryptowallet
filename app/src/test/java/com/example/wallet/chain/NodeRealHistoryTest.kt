@@ -129,4 +129,55 @@ class NodeRealHistoryTest {
             assertFalse(e.message!!.contains(key))
         }
     }
+
+    // ---- token discovery: the response below is SYNTHETIC, written from NodeReal's documentation of nr_getTokenHoldings ----
+
+    private val holdings = """{"jsonrpc":"2.0","id":1,"result":{"totalCount":"0x3","details":[
+        {"tokenAddress":"0xfcb5DF42e06A39E233dc707bb3a80311eFD11576","tokenName":"www.METH.co.in","tokenSymbol":"METH","tokenDecimails":"0x12","tokenBalance":"0xf"},
+        {"tokenAddress":"0x55d398326f99059fF775485246999027B3197955","tokenName":"Tether USD","tokenSymbol":"USDT","tokenDecimals":"0x12","tokenBalance":"0x1"},
+        {"tokenAddress":"not-an-address","tokenName":"Bad","tokenSymbol":"BAD"}]}}"""
+
+    @Test fun holdingsRequestShape() {
+        val o = JSONObject(NodeRealHistory.holdingsBody(me))
+        assertEquals("nr_getTokenHoldings", o.getString("method"))
+        val p = o.getJSONArray("params")
+        assertEquals(me, p.getString(0)); assertEquals("0x1", p.getString(1)); assertEquals("0x32", p.getString(2))
+    }
+
+    @Test fun holdingsAreParsedAndMalformedEntriesDropped() {
+        val h = NodeRealHistory.parseHoldings(200, holdings, key)
+        assertEquals(2, h.size)
+        assertEquals("METH", h[0].symbol)
+        assertEquals("0x55d398326f99059fF775485246999027B3197955", h[1].address)
+    }
+
+    @Test fun holdingsErrorsFollowTheSameRules() {
+        try { NodeRealHistory.parseHoldings(401, "", key); fail() } catch (e: HistoryKeyException) { /* expected */ }
+        assertTrue(NodeRealHistory.parseHoldings(200, """{"result":null}""", key).isEmpty())
+        assertTrue(NodeRealHistory.parseHoldings(200, """{"result":{"details":[]}}""", key).isEmpty())
+    }
+
+    @Test fun spamFilter() {
+        assertTrue(NodeRealHistory.looksLikeSpam("METH", "www.METH.co.in"))
+        assertTrue(NodeRealHistory.looksLikeSpam("CLAIM", "Free Airdrop"))
+        assertTrue(NodeRealHistory.looksLikeSpam("", "No symbol"))
+        assertTrue(NodeRealHistory.looksLikeSpam("XYZ", "Visit our site"))
+        assertFalse(NodeRealHistory.looksLikeSpam("USDT", "Tether USD"))
+        assertFalse(NodeRealHistory.looksLikeSpam("CAKE", "PancakeSwap Token"))
+        assertFalse(NodeRealHistory.looksLikeSpam("THC", "THC Token"))
+    }
+
+    @Test fun cleanSymbolIsShortAndPrintable() {
+        assertEquals("USDT", NodeRealHistory.cleanSymbol("USDT"))
+        assertEquals("ABCDEFGHIJKL", NodeRealHistory.cleanSymbol("ABCDEFGHIJKLMNOP"))
+        assertEquals("TOKEN", NodeRealHistory.cleanSymbol("\u202e \n"))
+        assertEquals("AB", NodeRealHistory.cleanSymbol("A B\u200b"))
+    }
+
+    @Test fun holdingsFetchNeverLeaksTheKey() {
+        val boom = { _: String, _: String -> throw IOException("failed /v1/$key") }
+        try { NodeRealHistory.fetchHoldings(key, me, boom); fail() } catch (e: IOException) { assertFalse(e.message!!.contains(key)) }
+        val ok = { _: String, _: String -> HttpResult(200, holdings) }
+        assertEquals(2, NodeRealHistory.fetchHoldings(key, me, ok).size)
+    }
 }
