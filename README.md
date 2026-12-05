@@ -381,3 +381,21 @@ To switch the app to it, set a repository **variable** `NODEREAL_PROXY_URL` (`ht
 **secret** `NODEREAL_PROXY_TOKEN` (the same value as the Worker's `APP_TOKEN`) in GitHub (Settings -> Secrets and variables -> Actions), then run the
 workflow again. With them set, BNB history and the automatic token list work with nothing typed in; without them the app still offers the old
 "Enter NodeReal key" route. A proxy token inside a public repo's APK is extractable, so keep a Cloudflare rate-limit rule on the Worker.
+
+## 0x as a swap venue (Base mainnet, ERC-20 to ERC-20)
+With the 0x proxy deployed (see "0x proxy" above) and a repository **variable** `ZEROX_PROXY_URL` plus a **secret** `ZEROX_PROXY_TOKEN` (same value as the
+Worker's `APP_TOKEN`) set in GitHub, Base swaps between two ERC-20 tokens ask both ParaSwap and 0x and use the better output. A venue that fails, or whose
+transaction fails the checks below, simply drops out. Everything else (native ETH, other chains, tokens not on Base) stays on ParaSwap.
+
+What is checked before anything is signed (`ZeroXGuard`, decoded from a real captured quote in `app/src/test/resources/zerox/`; the only edit to the
+capture is the wallet address replaced by `0x1111...`): the transaction goes to the pinned AllowanceHolder; value is 0; it is `exec(operator, token, amount,
+target, data)` with the exact sell token and the exact amount you chose, `operator == target`, and no extra or missing bytes; the inner Settler call
+pays the result to your own address, in the token you chose, with a minimum output that respects your slippage; the Settler it runs is confirmed on chain
+against 0x's registry (`ownerOf(2)` or `prev(2)` of `0x00000000000004533Fe15556B1E086BB1A72cEae`); the approval is for exactly the amount, to the AllowanceHolder
+only (never the Settler). **Not checked:** the individual swap actions inside the Settler call are not decoded. Their safety rests on the genuine, audited
+Settler reverting unless your address receives at least the minimum.
+
+**Untested live.** Open points: (1) the capture was made at 0x's default 1% slippage; the app asks for 0.5% (`slippageBps=50`), so capture one more quote with
+that parameter to confirm 0x honours it (the guard will refuse a quote whose minimum is looser than 0.5%); (2) the on-chain registry check is not unit-tested
+(it needs a node); (3) only Base is enabled because only Base has been captured: another chain needs its own captured quote and its AllowanceHolder address
+checked against 0x's docs before it is added to `ZeroXGuard.ALLOWANCE_HOLDER`.

@@ -17,6 +17,7 @@ import org.web3j.abi.datatypes.Bool
 import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.Type
 import org.web3j.abi.datatypes.Utf8String
+import org.web3j.abi.datatypes.generated.Uint128
 import org.web3j.abi.datatypes.generated.Uint256
 import org.web3j.abi.datatypes.generated.Uint8
 import org.web3j.crypto.Credentials
@@ -64,7 +65,9 @@ class EthereumProvider(
     /** Where to reach NodeReal for BNB Chain mainnet history and token list: the build's proxy, else the user's own key. Null elsewhere. */
     private val nodeReal: (() -> NodeRealEndpoint?)? = null,
     /** Extra public RPC nodes, tried in order when [rpcUrl] refuses a request (see FailoverHttpService). */
-    rpcFallbacks: List<String> = emptyList()
+    rpcFallbacks: List<String> = emptyList(),
+    /** 0x as a second swap venue (mainnet chains whose AllowanceHolder is pinned in ZeroXGuard). Null = ParaSwap only. */
+    private val zeroX: ZeroXProxyClient? = null
 ) : ChainProvider {
 
     override val chain = evmChain
@@ -302,14 +305,105 @@ class EthereumProvider(
         return curated + listOfNotNull(weth) + custom
     }
 
+    private val zeroXEnabled: Boolean
+        get() = zeroX != null && !isTestnet && ZeroXGuard.ALLOWANCE_HOLDER.containsKey(chainId)
+
     override suspend fun quoteSwap(
         userAddress: String, from: SwapAsset, to: SwapAsset, amount: BigDecimal
-    ): SwapQuote =
-        if (swapNetworkId != null) quoteParaSwap(userAddress, from, to, amount)
-        else quoteUniswap(userAddress, from, to, amount)
+    ): SwapQuote {
+        if (swapNetworkId == null) return quoteUniswap(userAddress, from, to, amount)
+        // 0x only handles ERC-20 to ERC-20 here (that is what was captured and checked); everything else stays on ParaSwap.
+        if (!zeroXEnabled || from.id == null || to.id == null) return quoteParaSwap(userAddress, from, to, amount)
+        // Ask both and keep the better output. A venue that fails (or whose transaction fails our checks) just drops out.
+        return coroutineScope {
+            val para = async { runCatching { quoteParaSwap(userAddress, from, to, amount) } }
+            val zx = async { runCatching { quoteZeroX(userAddress, from, to, amount) } }
+            val p = para.await()
+            val z = zx.await()
+            val pq = p.getOrNull()
+            val zq = z.getOrNull()
+            when {
+                pq != null && zq != null -> if (zq.expectedOutRaw > pq.expectedOutRaw) zq else pq
+                pq != null -> pq
+                zq != null -> zq
+                else -> throw (p.exceptionOrNull() ?: IllegalStateException("No swap route found"))
+            }
+        }
+    }
 
-    override suspend fun executeSwap(seed: ByteArray, quote: SwapQuote): SwapResult =
-        if (swapNetworkId != null) executeParaSwap(seed, quote) else executeUniswap(seed, quote)
+    override suspend fun executeSwap(seed: ByteArray, quote: SwapQuote): SwapResult = when {
+        swapNetworkId == null -> executeUniswap(seed, quote)
+        quote.venue == VENUE_ZEROX -> executeZeroX(seed, quote)
+        else -> executeParaSwap(seed, quote)
+    }
+
+    // ---- 0x (AllowanceHolder): see ZeroXGuard for exactly what is checked before anything is signed ----
+
+    private fun isGenuineSettler(target: String): Boolean {
+        fun query(name: String, arg: Type<*>): String? = runCatching {
+            callContract(
+                ZeroXGuard.DEPLOYER,
+                Function(name, listOf(arg), listOf<TypeReference<*>>(TypeReference.create(Address::class.java)))
+            ).firstOrNull()?.value as? String
+        }.getOrNull()
+        // ownerOf(2) = the current taker-submitted Settler; prev(2) = the previous one, which 0x's API may still return during a changeover.
+        val two = BigInteger.valueOf(2)
+        return listOfNotNull(query("ownerOf", Uint256(two)), query("prev", Uint128(two))).any { it.equals(target, ignoreCase = true) }
+    }
+
+    /** A fresh 0x quote that has passed every check, or an exception saying which one failed. */
+    private fun checkedZeroXQuote(api: ZeroXProxyClient, user: String, from: SwapAsset, to: SwapAsset, raw: BigInteger, slippageBps: Int): ZeroXQuote {
+        val q = api.quote(chainId, from.id!!, to.id!!, raw, user, slippageBps)
+        ZeroXGuard.validate(chainId, q, user, from, to, raw, slippageBps)?.let { throw IllegalStateException(it) }
+        val settler = ZeroXGuard.settlerOf(q.data) ?: throw IllegalStateException("Unrecognised 0x call data")
+        check(isGenuineSettler(settler)) { "The 0x quote names a contract that is not 0x's registered Settler" }
+        return q
+    }
+
+    private suspend fun quoteZeroX(userAddress: String, from: SwapAsset, to: SwapAsset, amount: BigDecimal): SwapQuote =
+        withContext(Dispatchers.IO) {
+            val api = zeroX ?: throw UnsupportedOperationException("0x is not available on ${chain.label}")
+            require(SwapGuard.tokenKey(from) != SwapGuard.tokenKey(to)) { "Choose two different assets" }
+            val raw = rawAmount(amount, from.decimals)
+            val q = checkedZeroXQuote(api, userAddress, from, to, raw, SWAP_SLIPPAGE_BPS)
+            val holder = ZeroXGuard.ALLOWANCE_HOLDER.getValue(chainId)
+            SwapQuote(chain, from, to, raw, q.buyAmount, SWAP_SLIPPAGE_BPS, allowance(from.id!!, userAddress, holder) < raw, null, VENUE_ZEROX)
+        }
+
+    private suspend fun executeZeroX(seed: ByteArray, quote: SwapQuote): SwapResult = withContext(Dispatchers.IO) {
+        val api = zeroX ?: throw UnsupportedOperationException("0x is not available on ${chain.label}")
+        val holder = ZeroXGuard.ALLOWANCE_HOLDER[chainId] ?: throw UnsupportedOperationException("0x is not enabled on ${chain.label}")
+        val creds = credentials(seed)
+        val user = creds.address
+        val txManager = RawTransactionManager(web3, creds, chainId)
+        val approvals = ArrayList<String>()
+        val sell = quote.from.id ?: throw IllegalStateException("0x swaps need an ERC-20 token to sell")
+
+        fun fresh(): ZeroXQuote {
+            val q = checkedZeroXQuote(api, user, quote.from, quote.to, quote.amountInRaw, quote.slippageBps)
+            val floor = quote.expectedOutRaw.multiply(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100))
+            check(q.buyAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
+            return q
+        }
+
+        // 1. Fresh, fully checked quote; refuse if the price moved against the user since the quote they saw.
+        var q = fresh()
+
+        // 2. Approve exactly this amount (never unlimited) to the pinned AllowanceHolder, never to the Settler.
+        val current = allowance(sell, user, holder)
+        if (current < quote.amountInRaw) {
+            if (current.signum() > 0) approvals.add(sendApproval(txManager, user, sell, holder, BigInteger.ZERO))
+            approvals.add(sendApproval(txManager, user, sell, holder, quote.amountInRaw))
+            q = fresh() // the wait may have moved the price
+        }
+
+        // 3. Simulate (eth_estimateGas fails if it would revert), then send exactly the transaction that was checked.
+        val gas = gasForCall(user, q.to, q.value, q.data)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = txManager.sendTransaction(gasPrice, gas, q.to, q.data, q.value)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        SwapResult(approvals, res.transactionHash)
+    }
 
     private suspend fun quoteParaSwap(
         userAddress: String, from: SwapAsset, to: SwapAsset, amount: BigDecimal
@@ -1060,6 +1154,7 @@ class EthereumProvider(
     companion object {
         private const val SWAP_SLIPPAGE_BPS = 50 // 0.5%
         private const val UNISWAP_SLIPPAGE_BPS = 100 // 1%: testnet pools are thin
+        private const val VENUE_ZEROX = "0x"
         private const val VENUE_V3 = "Uniswap v3"
         private const val VENUE_V2 = "Uniswap v2"
         private const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"

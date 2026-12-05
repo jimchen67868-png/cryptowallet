@@ -60,7 +60,8 @@ class AppContainer(context: Context) {
         thor: com.example.wallet.chain.ThorSwaps? = null, uniswapV2: com.example.wallet.chain.UniswapV2Config? = null,
         near: com.example.wallet.chain.NearIntentsRoute? = null,
         nodeReal: (() -> com.example.wallet.chain.NodeRealEndpoint?)? = null,
-        rpcFallbacks: List<String> = emptyList()
+        rpcFallbacks: List<String> = emptyList(),
+        zeroX: com.example.wallet.chain.ZeroXProxyClient? = null
     ) = EthereumProvider(
         tokenStore = tokens,
         rpcUrl = rpc,
@@ -80,7 +81,8 @@ class AppContainer(context: Context) {
         uniswapV2 = uniswapV2,
         near = near,
         nodeReal = nodeReal,
-        rpcFallbacks = rpcFallbacks
+        rpcFallbacks = rpcFallbacks,
+        zeroX = zeroX
     )
 
     private val testnetProviders: List<ChainProvider> by lazy {
@@ -140,7 +142,9 @@ class AppContainer(context: Context) {
             TronProvider.mainnet(),
             evm(Chain.BASE, "https://base-rpc.publicnode.com", 8453L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BASE, "https://base.blockscout.com/api/v2", "https://basescan.org/tx/", 8453, bridgeRoutes = AcrossRoutes.MAINNET,
-                thor = com.example.wallet.chain.ThorSwaps(), near = com.example.wallet.chain.NearIntentsRoute()),
+                thor = com.example.wallet.chain.ThorSwaps(), near = com.example.wallet.chain.NearIntentsRoute(),
+                // 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy).
+                zeroX = com.example.wallet.chain.ZeroXProxyClient().takeIf { it.isConfigured }),
             evm(Chain.ARB, "https://arbitrum-one-rpc.publicnode.com", 42161L, mainnetTokens, false,
                 "Mainnet", EvmTokens.ARBITRUM, "https://arbitrum.blockscout.com/api/v2", "https://arbiscan.io/tx/", 42161, bridgeRoutes = AcrossRoutes.MAINNET,
                 near = com.example.wallet.chain.NearIntentsRoute()),

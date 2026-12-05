@@ -39,6 +39,8 @@ jobs:
           ACROSS_PROXY_URL: ${{ vars.ACROSS_PROXY_URL }}
           ACROSS_PROXY_TOKEN: ${{ secrets.ACROSS_PROXY_TOKEN }}
           # Optional. Empty = the app falls back to a NodeReal key typed in on the phone.
+          ZEROX_PROXY_URL: ${{ vars.ZEROX_PROXY_URL }}
+          ZEROX_PROXY_TOKEN: ${{ secrets.ZEROX_PROXY_TOKEN }}
           NODEREAL_PROXY_URL: ${{ vars.NODEREAL_PROXY_URL }}
           NODEREAL_PROXY_TOKEN: ${{ secrets.NODEREAL_PROXY_TOKEN }}
 
