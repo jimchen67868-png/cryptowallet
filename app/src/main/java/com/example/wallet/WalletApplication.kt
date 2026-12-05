@@ -59,7 +59,8 @@ class AppContainer(context: Context) {
         bridgeRoutes: List<BridgeRoute> = emptyList(), relayTestnet: Boolean = false, ccipTestnet: Boolean = false,
         thor: com.example.wallet.chain.ThorSwaps? = null, uniswapV2: com.example.wallet.chain.UniswapV2Config? = null,
         near: com.example.wallet.chain.NearIntentsRoute? = null,
-        historyKey: (() -> String?)? = null
+        historyKey: (() -> String?)? = null,
+        rpcFallbacks: List<String> = emptyList()
     ) = EthereumProvider(
         tokenStore = tokens,
         rpcUrl = rpc,
@@ -78,7 +79,8 @@ class AppContainer(context: Context) {
         thor = thor,
         uniswapV2 = uniswapV2,
         near = near,
-        historyKey = historyKey
+        historyKey = historyKey,
+        rpcFallbacks = rpcFallbacks
     )
 
     private val testnetProviders: List<ChainProvider> by lazy {
@@ -148,7 +150,9 @@ class AppContainer(context: Context) {
             evm(Chain.BNB, "https://bsc-rpc.publicnode.com", 56L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps(),
                 near = com.example.wallet.chain.NearIntentsRoute(),
-                historyKey = { explorerKeys.get(com.example.wallet.chain.NodeRealHistory.KEY_NAME) })
+                historyKey = { explorerKeys.get(com.example.wallet.chain.NodeRealHistory.KEY_NAME) },
+                // publicnode sometimes answers "Archive requests require a personal token"; these are BNB Chain's own public nodes.
+                rpcFallbacks = listOf("https://bsc-dataseed.bnbchain.org", "https://bsc-dataseed.defibit.io", "https://bsc-dataseed.ninicoin.io"))
         )
     }
 

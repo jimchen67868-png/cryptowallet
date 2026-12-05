@@ -62,7 +62,9 @@ class EthereumProvider(
     /** Optional NEAR Intents route (mainnet only). */
     private val near: NearIntentsRoute? = null,
     /** Reads the user's optional NodeReal key (BNB Chain mainnet history only). Null on every other network. */
-    private val historyKey: (() -> String?)? = null
+    private val historyKey: (() -> String?)? = null,
+    /** Extra public RPC nodes, tried in order when [rpcUrl] refuses a request (see FailoverHttpService). */
+    rpcFallbacks: List<String> = emptyList()
 ) : ChainProvider {
 
     override val chain = evmChain
@@ -71,7 +73,9 @@ class EthereumProvider(
     override val supportsCustomTokens = true
     override val supportsTokenSend = true
 
-    private val web3: Web3j by lazy { Web3j.build(HttpService(rpcUrl)) }
+    private val web3: Web3j by lazy {
+        Web3j.build(if (rpcFallbacks.isEmpty()) HttpService(rpcUrl) else FailoverHttpService(listOf(rpcUrl) + rpcFallbacks))
+    }
 
     // m/44'/60'/0'/0/0
     private fun credentials(seed: ByteArray): Credentials = EvmKeys.credentials(seed)

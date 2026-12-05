@@ -347,3 +347,10 @@ Earlier builds only understood a dot and answered "Enter a valid amount" to a co
   versions). `UiCrashGuard` swallows exactly that error and nothing else (everything else still crashes and is recorded), and gives up if it
   repeats more than 20 times in 2 seconds. If minification (R8) is ever enabled for release builds, keep the class and method names
   `*CursorAnchorInfoController.updateCursorAnchorInfo`, or the guard will not recognise the error.
+
+### RPC fallback (BNB Chain mainnet)
+publicnode answered a BNB swap with HTTP 403 "Archive requests require a personal token". BNB mainnet now lists BNB Chain's own public nodes
+(`bsc-dataseed.bnbchain.org`, `bsc-dataseed.defibit.io`, `bsc-dataseed.ninicoin.io`) after publicnode, and `FailoverHttpService` skips a node
+that errors (HTTP error, timeout) and asks the next. A normal JSON-RPC answer, such as a revert, is never retried. If every node fails, the
+message names the call (for example `eth_getTransactionCount(pending)`) and each node's reason. **Untested live**: the cause of the 403 is
+not confirmed, this makes the app robust to it and shows which call triggers it. Other chains still use one node each.
