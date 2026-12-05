@@ -119,8 +119,8 @@ class SwapGuardTest {
 
     @Test fun otherFunctionSelector_isRejected() {
         // swapExactAmountOut and anything else we have not modelled must fail closed
-        assertEquals("Unrecognised swap call data", check(data = calldata(selector = "7f457675")))
-        assertEquals("Unrecognised swap call data", check(data = calldata(selector = "a9059cbb")))
+        assertTrue(check(data = calldata(selector = "7f457675"))!!.startsWith("Unrecognised swap call data (function 0x7f457675, "))
+        assertTrue(check(data = calldata(selector = "a9059cbb"))!!.startsWith("Unrecognised swap call data (function 0xa9059cbb, "))
     }
 
     @Test fun malformedCalldata_isRejected() {
@@ -181,5 +181,23 @@ class SwapGuardTest {
         assertEquals("1", q.amountIn.stripTrailingZeros().toPlainString())
         assertEquals("2500", q.expectedOut.stripTrailingZeros().toPlainString())
         assertEquals("2487.5", q.minOut.stripTrailingZeros().toPlainString())
+    }
+
+    @Test fun describeCall_showsOnlySelectorAndLength() {
+        assertEquals("function 0xe3ead59e, 4 bytes", SwapGuard.describeCall("0xE3EAD59E"))
+        assertEquals("function 0xe3ead59e, 36 bytes", SwapGuard.describeCall("0xe3ead59e" + "ab".repeat(32)))
+        assertEquals("function unreadable, 0 bytes", SwapGuard.describeCall("0x"))
+        assertEquals("function unreadable, 4 bytes", SwapGuard.describeCall("0xnothex!!"))
+        assertFalse(SwapGuard.describeCall("0xe3ead59e" + "ab".repeat(32)).contains("abab"))
+    }
+
+    @Test fun paraSwapPriceRequest_asksOnlyForTheGenericMethod() {
+        val user = "0x" + "11".repeat(20)
+        val url = ParaSwapApi(56).pricesUrl(user, SwapAsset("0x" + "22".repeat(20), "USDC", 18), SwapAsset("0x" + "33".repeat(20), "USDT", 18), BigInteger("10000000000000000"))
+        assertTrue(url, url.startsWith("https://api.paraswap.io/prices?"))
+        assertTrue(url.contains("version=6.2"))
+        assertTrue(url.contains("includeContractMethods=swapExactAmountIn"))
+        assertFalse("v6.2 ignores this flag", url.contains("excludeDirectContractMethods"))
+        assertTrue(url.contains("network=56") && url.contains("side=SELL") && url.contains("amount=10000000000000000"))
     }
 }

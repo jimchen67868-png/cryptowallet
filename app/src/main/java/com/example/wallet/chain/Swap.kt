@@ -95,6 +95,13 @@ object SwapGuard {
         )
     }
 
+    /** The 4-byte function selector and the data length, for error messages. Never includes arguments. */
+    fun describeCall(data: String): String {
+        val hex = data.removePrefix("0x")
+        val selector = hex.take(8).takeIf { it.length == 8 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }
+        return "function ${selector?.let { "0x" + it.lowercase() } ?: "unreadable"}, ${hex.length / 2} bytes"
+    }
+
     /** Returns an error message, or null if the transaction does exactly what the user asked for. */
     fun validateSwapTx(
         to: String,
@@ -109,7 +116,7 @@ object SwapGuard {
         if (to.lowercase() !in ALLOWED_ROUTERS) return "Unexpected swap router address"
         val expectedValue = if (src.id == null) amountIn else BigInteger.ZERO
         if (value != expectedValue) return "Unexpected transaction value"
-        val d = decodeSwapExactAmountIn(data) ?: return "Unrecognised swap call data"
+        val d = decodeSwapExactAmountIn(data) ?: return "Unrecognised swap call data (${describeCall(data)})"
         if (d.srcToken != tokenKey(src)) return "Swap source token mismatch"
         if (d.destToken != tokenKey(dest)) return "Swap destination token mismatch"
         if (d.fromAmount != amountIn) return "Swap amount mismatch"
@@ -134,11 +141,18 @@ internal class ParaSwapApi(
 
     private fun key(a: SwapAsset) = a.id ?: SwapGuard.NATIVE_PLACEHOLDER
 
-    fun route(user: String, from: SwapAsset, to: SwapAsset, amountRaw: BigInteger): Route {
-        val url = "$baseUrl/prices?srcToken=${key(from)}&srcDecimals=${from.decimals}" +
+    /**
+     * Velora's v6.2 docs say excludeDirectContractMethods is no longer supported, so it was ignored and the API could answer
+     * with a specialised method (e.g. swapExactAmountInOnUniswapV2) that the guard rightly refuses. includeContractMethods
+     * limits routing to the one generic method the guard knows how to check.
+     */
+    fun pricesUrl(user: String, from: SwapAsset, to: SwapAsset, amountRaw: BigInteger): String =
+        "$baseUrl/prices?srcToken=${key(from)}&srcDecimals=${from.decimals}" +
             "&destToken=${key(to)}&destDecimals=${to.decimals}&amount=$amountRaw&side=SELL" +
-            "&network=$networkId&version=6.2&excludeDirectContractMethods=true&userAddress=$user"
-        val json = JSONObject(Http.get(url))
+            "&network=$networkId&version=6.2&includeContractMethods=swapExactAmountIn&userAddress=$user"
+
+    fun route(user: String, from: SwapAsset, to: SwapAsset, amountRaw: BigInteger): Route {
+        val json = JSONObject(Http.get(pricesUrl(user, from, to, amountRaw)))
         throwIfError(json)
         val pr = json.getJSONObject("priceRoute")
         return Route(

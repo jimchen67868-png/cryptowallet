@@ -354,3 +354,10 @@ publicnode answered a BNB swap with HTTP 403 "Archive requests require a persona
 that errors (HTTP error, timeout) and asks the next. A normal JSON-RPC answer, such as a revert, is never retried. If every node fails, the
 message names the call (for example `eth_getTransactionCount(pending)`) and each node's reason. **Untested live**: the cause of the 403 is
 not confirmed, this makes the app robust to it and shows which call triggers it. Other chains still use one node each.
+
+### ParaSwap v6.2 request fix
+A BNB USDC -> USDT swap failed with "Unrecognised swap call data". Velora's v6.2 docs say `excludeDirectContractMethods` is no longer supported
+in `/prices`, so the app's request was ignoring it and the API could return a specialised router method (such as `swapExactAmountInOnUniswapV2`)
+that the guard refuses, correctly, because it only knows how to check `swapExactAmountIn`. The request now sends
+`includeContractMethods=swapExactAmountIn`. The guard error also names the function selector and data length (never the arguments), so a
+different rejected method can be identified. **Untested live.**
