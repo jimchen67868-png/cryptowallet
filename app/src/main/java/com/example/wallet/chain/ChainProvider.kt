@@ -130,6 +130,9 @@ interface ChainProvider {
     /** Networks this provider can reach through the optional 0x route (Across routes only, fully checked; see [ZeroXBridgeGuard]). */
     fun zeroXDestinations(): List<Chain> = emptyList()
 
+    /** Why the 0x route is missing on this network (shown on the bridge screen), or null if it is available or not meant for this network. */
+    fun zeroXStatus(): String? = null
+
     suspend fun quoteZeroXBridge(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("The 0x route is not available for ${chain.label}")
 

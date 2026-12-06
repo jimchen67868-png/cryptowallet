@@ -365,6 +365,14 @@ class EthereumProvider(
 
     // ---- 0x cross-chain, Across routes only (ZeroXBridgeGuard): see its notes for exactly what is checked ----
 
+    override fun zeroXStatus(): String? = when {
+        isTestnet || !ZeroXGuard.ALLOWANCE_HOLDER.containsKey(chainId) -> null
+        zeroX == null -> "0x is not in this build: ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN were empty when this APK was built. " +
+            "Add them in GitHub (Settings, Secrets and variables, Actions), run the workflow again and install the new APK."
+        ZeroXBridgeGuard.spokePool(chainId) == null -> "0x is not available from ${chain.label}."
+        else -> null
+    }
+
     override fun zeroXDestinations(): List<Chain> {
         val origin = originRoute
         if (!zeroXEnabled || ZeroXBridgeGuard.spokePool(origin?.chainId ?: return emptyList()) == null) return emptyList()

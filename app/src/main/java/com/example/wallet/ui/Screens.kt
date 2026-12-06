@@ -607,6 +607,16 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                 )
             }
         }
+        if (selectedDest != null && !useNear) {
+            // Say why the 0x option is missing instead of hiding it silently.
+            val zeroXNote = when {
+                provider.zeroXDestinations().isEmpty() -> provider.zeroXStatus()
+                selectedDest !in provider.zeroXDestinations() -> "0x is not available to ${selectedDest.label}."
+                from == null -> "0x option: it moves tokens such as USDC, not ${chain.symbol} itself. Choose a token above to use it."
+                else -> null
+            }
+            if (zeroXNote != null) Text(zeroXNote, style = MaterialTheme.typography.bodySmall)
+        }
         if (selectedDest != null && from != null && selectedDest in provider.zeroXDestinations() && !useNear) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 androidx.compose.material3.Checkbox(checked = useZeroX, onCheckedChange = { useZeroX = it })
