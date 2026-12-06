@@ -402,11 +402,19 @@ and BNB are in that list), but only Base has a captured quote; the other four ar
 turn 0x off on that chain. Capture one quote per chain (same curl, other `chainId` and token addresses) to confirm. If 0x's `ownerOf(2)` registry call reverts (0x
 documents that as "Settler is paused"), the app refuses to sign.
 
-### 0x cross-chain (beta): priced through the proxy, not signed by the app yet
-The proxy Worker also forwards `GET /cross-chain/quotes` (0x Cross-Chain API, beta) with the same strict style: numeric chain ids from the five chains only (origin and
-destination must differ), token and wallet addresses, `sellAmount`, `sortQuotesBy` (`speed` or `price`), optional `slippageBps` and `maxNumQuotes`. Fees, bridge lists and
-Solana options are refused. The app cannot execute these yet: the origin transaction goes to 0x's bridge contracts and its call data needs its own guard, written against a real
-captured response (the same rule as for every other route). Capture one with:
-```
-curl -s -H "X-App-Token: $ZTOKEN" "$ZPROXY/cross-chain/quotes?originChain=8453&destinationChain=42161&sellToken=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&buyToken=0xaf88d065e77c8cC2239327C5EDb3A432268e5831&sellAmount=10000000&originAddress=0xYOUR_ADDRESS&destinationAddress=0xYOUR_ADDRESS&sortQuotesBy=price&maxNumQuotes=3&slippageBps=50" | tee zerox-cross.json | jq .
-```
+### 0x cross-chain (beta): Across routes only
+On the bridge screen, for token transfers (such as USDC) between Ethereum, Base, Arbitrum and Polygon, a checkbox "Use 0x instead (routed over Across)" asks the 0x
+Cross-Chain API (through the same proxy, `GET /cross-chain/quotes`, up to 10 routes). **Only routes whose provider is `across_v4` are ever used**, because Across is the only one
+whose transaction spells out where the money goes. Relay hides the destination behind an order id and Mayan was not decoded, so those routes are discarded, never signed.
+(BNB Chain is excluded: its USDC/USDT have 18 decimals and no SpokePool is pinned for it.) The same route already exists natively through LI.FI/Across, where the wallet
+builds more of the call itself; the 0x option is an extra, not a replacement. Its own fee is about 0.15%.
+
+`ZeroXBridgeGuard` decodes the whole transaction (from a real capture, `app/src/test/resources/zerox/base_to_arbitrum_usdc_cross_chain.json`, wallet address replaced by `0x1111...`)
+and refuses unless: it goes to the pinned AllowanceHolder with value 0; `exec` moves exactly your token and amount to a bridge Settler that 0x's on-chain registry confirms
+(feature 5; if the registry call reverts the app refuses); the bridge call has exactly three actions in the captured order (pull your amount, 0x's fee as a transfer capped at
+0.5% of the amount, deposit into Across); the Across deposit goes to the pinned SpokePool of the origin chain, with depositor and recipient both YOU, your token and the output
+token, the right destination chain, at least 99.5% of your amount deposited, a payout of at least 98% of it, and an EMPTY message. Every offset, length and padding byte must be
+canonical, so nothing can hide in the encoding. Approval is for exactly the amount, to the AllowanceHolder only. A dry run shows all of it without signing.
+
+**Untested live.** Not known: how the Settler treats the amounts at run time (the checks cap what 0x can take and what you can lose); only Base to Arbitrum has been captured;
+the registry check needs a node and is not unit-tested; arrival is not tracked by the app beyond your balance on the destination network.

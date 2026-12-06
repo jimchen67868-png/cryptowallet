@@ -339,7 +339,7 @@ class EthereumProvider(
 
     // ---- 0x (AllowanceHolder): see ZeroXGuard for exactly what is checked before anything is signed ----
 
-    private fun isGenuineSettler(target: String): Boolean {
+    private fun isGenuineSettler(target: String, feature: Int = 2): Boolean {
         fun query(name: String, arg: Type<*>): String? = runCatching {
             callContract(
                 ZeroXGuard.DEPLOYER,
@@ -348,10 +348,10 @@ class EthereumProvider(
         }.getOrNull()
         // ownerOf(2) = the current taker-submitted Settler. 0x's docs: if it reverts, Settler is paused and nothing must be signed.
         // prev(2) = the previous Settler, which 0x's API may still return during a changeover ("dwell" period).
-        val two = BigInteger.valueOf(2)
-        val current = query("ownerOf", Uint256(two)) ?: return false
+        val id = BigInteger.valueOf(feature.toLong())
+        val current = query("ownerOf", Uint256(id)) ?: return false
         if (current.equals(target, ignoreCase = true)) return true
-        return query("prev", Uint128(two))?.equals(target, ignoreCase = true) == true
+        return query("prev", Uint128(id))?.equals(target, ignoreCase = true) == true
     }
 
     /** A fresh 0x quote that has passed every check, or an exception saying which one failed. */
@@ -361,6 +361,118 @@ class EthereumProvider(
         val settler = ZeroXGuard.settlerOf(q.data) ?: throw IllegalStateException("Unrecognised 0x call data")
         check(isGenuineSettler(settler)) { "The 0x quote names a contract that is not 0x's registered Settler" }
         return q
+    }
+
+    // ---- 0x cross-chain, Across routes only (ZeroXBridgeGuard): see its notes for exactly what is checked ----
+
+    override fun zeroXDestinations(): List<Chain> {
+        val origin = originRoute
+        if (!zeroXEnabled || origin == null || origin.spokePool.isBlank()) return emptyList()
+        return bridgeRoutes
+            .filter { it.chain != chain && it.spokePool.isNotBlank() && ZeroXGuard.ALLOWANCE_HOLDER.containsKey(it.chainId) }
+            .map { it.chain }
+    }
+
+    /** The best Across route that passes every check, or an exception saying why none did. */
+    private fun checkedZeroXBridge(api: ZeroXProxyClient, user: String, plan: BridgePlan, raw: BigInteger): ZeroXBridgeQuote {
+        val across = api.crossChainQuotes(plan.route.chainId, plan.dest.chainId, plan.inputToken, plan.outputToken, raw, user, SWAP_SLIPPAGE_BPS)
+            .filter { it.provider == ZeroXBridgeGuard.ACROSS }
+        if (across.isEmpty()) throw IllegalStateException("0x offered no Across route for this pair right now. Only Across routes can be checked, so no other route is used.")
+        var firstError: String? = null
+        val best = across.sortedByDescending { it.buyAmount }.firstOrNull { q ->
+            val err = ZeroXBridgeGuard.validate(q, plan.route.chainId, plan.dest.chainId, plan.route.spokePool, user, plan.inputToken, plan.outputToken, raw)
+            if (err != null && firstError == null) firstError = err
+            err == null
+        } ?: throw IllegalStateException(firstError ?: "No 0x route passed the checks")
+        val settler = ZeroXBridgeGuard.settlerOf(best.data) ?: throw IllegalStateException("Unrecognised 0x bridge call data")
+        check(isGenuineSettler(settler, ZeroXBridgeGuard.BRIDGE_FEATURE)) { "The 0x quote names a contract that is not 0x's registered bridge Settler" }
+        return best
+    }
+
+    private fun zeroXBridgePlan(from: SwapAsset, dest: Chain, user: String, destAddress: String): BridgePlan {
+        check(zeroXDestinations().contains(dest)) { "The 0x route is not available from ${chain.label} to ${dest.label}" }
+        check(from.id != null) { "The 0x route moves tokens such as USDC, not ${chain.symbol} itself." }
+        check(destAddress.equals(user, ignoreCase = true)) { "The 0x route sends to your own address, which is the same on every EVM network." }
+        val plan = bridgePlan(from, dest)
+        check(plan.decimals == plan.outDecimals) { "${from.symbol} has different decimals on ${dest.label}, which the 0x route does not handle." }
+        return plan
+    }
+
+    override suspend fun quoteZeroXBridge(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        withContext(Dispatchers.IO) {
+            val api = zeroX ?: throw UnsupportedOperationException("0x is not available on ${chain.label}")
+            val plan = zeroXBridgePlan(from, dest, userAddress, destAddress)
+            val raw = rawAmount(amount, from.decimals)
+            val q = checkedZeroXBridge(api, userAddress, plan, raw)
+            val out = ZeroXBridgeGuard.decode(q.data)!!.outputAmount
+            val holder = ZeroXGuard.ALLOWANCE_HOLDER.getValue(chainId)
+            BridgeQuote(
+                chain = chain, destChain = dest, from = from, amountInRaw = raw, amountOutRaw = out,
+                feeRaw = (raw - out).max(BigInteger.ZERO), decimals = plan.decimals, outSymbol = plan.outSymbol,
+                etaSeconds = q.etaSeconds, needsApproval = allowance(from.id!!, userAddress, holder) < raw,
+                payload = ZeroXBridgePlan(), destAddress = destAddress, outDecimals = plan.outDecimals, minOutRaw = out,
+                note = "Sent through 0x, which routes it over Across. The wallet checked the transaction: it goes to 0x's pinned contract, " +
+                    "moves exactly your amount, and deposits into Across's pinned contract with your own address as the recipient and an empty message."
+            )
+        }
+
+    private suspend fun executeZeroXBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
+        val api = zeroX ?: throw UnsupportedOperationException("0x is not available on ${chain.label}")
+        val holder = ZeroXGuard.ALLOWANCE_HOLDER[chainId] ?: throw UnsupportedOperationException("0x is not enabled on ${chain.label}")
+        val creds = credentials(seed)
+        val user = creds.address
+        val plan = zeroXBridgePlan(quote.from, quote.destChain, user, quote.destAddress ?: user)
+        val raw = quote.amountInRaw
+        val txManager = RawTransactionManager(web3, creds, chainId)
+        val approvals = ArrayList<String>()
+
+        fun fresh(): ZeroXBridgeQuote {
+            val q = checkedZeroXBridge(api, user, plan, raw)
+            val out = ZeroXBridgeGuard.decode(q.data)!!.outputAmount
+            val floor = quote.amountOutRaw.multiply(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100))
+            check(out >= floor) { "The payout moved by more than 1%. Please request a new quote." }
+            return q
+        }
+
+        var q = fresh()
+        // Approve exactly this amount, only to the pinned AllowanceHolder (never to the bridge Settler).
+        val current = allowance(plan.inputToken, user, holder)
+        if (current < raw) {
+            if (current.signum() > 0) approvals.add(sendApproval(txManager, user, plan.inputToken, holder, BigInteger.ZERO))
+            approvals.add(sendApproval(txManager, user, plan.inputToken, holder, raw))
+            q = fresh()
+        }
+        val gas = gasForCall(user, q.to, q.value, q.data)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = txManager.sendTransaction(gasPrice, gas, q.to, q.data, q.value)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        SwapResult(approvals, res.transactionHash)
+    }
+
+    private fun dryRunZeroXBridge(userAddress: String, quote: BridgeQuote): String {
+        val api = zeroX ?: throw UnsupportedOperationException("0x is not available on ${chain.label}")
+        val holder = ZeroXGuard.ALLOWANCE_HOLDER[chainId] ?: throw UnsupportedOperationException("0x is not enabled on ${chain.label}")
+        val plan = zeroXBridgePlan(quote.from, quote.destChain, userAddress, quote.destAddress ?: userAddress)
+        val q = checkedZeroXBridge(api, userAddress, plan, quote.amountInRaw)
+        val d = ZeroXBridgeGuard.decode(q.data)!!
+        val approved = allowance(plan.inputToken, userAddress, holder)
+        val sim = if (approved >= quote.amountInRaw) {
+            "Simulation (eth_estimateGas): would succeed, gas about ${gasForCall(userAddress, q.to, q.value, q.data)}"
+        } else {
+            "Simulation: skipped, because the approval of ${quote.amountIn.toPlainString()} ${quote.from.symbol} to 0x's AllowanceHolder has not been sent yet. It runs after the approval."
+        }
+        return "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: 0x via Across, ${chain.label} to ${quote.destChain.label}\n" +
+            "Transaction goes to: ${q.to} (0x AllowanceHolder, pinned)\n" +
+            "Bridge Settler: ${d.operator} (confirmed against 0x's registry)\n" +
+            "Across SpokePool: ${d.spokePool} (pinned)\n" +
+            "Sends: ${quote.amountIn.toPlainString()} ${quote.from.symbol}\n" +
+            "Deposited into Across: ${java.math.BigDecimal(d.inputAmount).movePointLeft(plan.decimals).toPlainString()} ${quote.from.symbol}\n" +
+            "You receive at least: ${java.math.BigDecimal(d.outputAmount).movePointLeft(plan.outDecimals).toPlainString()} ${plan.outSymbol} on ${quote.destChain.label}\n" +
+            "Recipient: ${d.recipient} (your own address)\n" +
+            "0x fee: ${java.math.BigDecimal(d.feePerMillion).movePointLeft(4).toPlainString()}%\n" +
+            "Approval needed: ${if (approved >= quote.amountInRaw) "no" else "yes, exactly this amount"}\n" +
+            sim
     }
 
     private suspend fun quoteZeroX(userAddress: String, from: SwapAsset, to: SwapAsset, amount: BigDecimal): SwapQuote =
@@ -569,6 +681,7 @@ class EthereumProvider(
     }
 
     override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
+        if (quote.payload is ZeroXBridgePlan) return@withContext dryRunZeroXBridge(userAddress, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
         val plan = quote.payload as? ThorPlan ?: return@withContext "A dry run is not available for this route."
         val t = thor ?: throw UnsupportedOperationException("Swaps are not supported here")
@@ -744,6 +857,7 @@ class EthereumProvider(
 
     override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
         (quote.payload as? ThorPlan)?.let { return@withContext executeThor(seed, quote, it) }
+        if (quote.payload is ZeroXBridgePlan) return@withContext executeZeroXBridge(seed, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@EthereumProvider, seed, quote)
         if (relayTestnet || ccipTestnet) {
             if (ccipLane != null && quote.from.id != null && CcipTestnet.laneOf(quote.destChain) != null) {

@@ -576,6 +576,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     val destinations = (provider.bridgeDestinations() + provider.nearDestinations()).distinct()
     var destIndex by remember { mutableStateOf(0) }
     var useNear by remember { mutableStateOf(false) }
+    var useZeroX by remember { mutableStateOf(false) }
     var thenIndex by remember { mutableStateOf(-1) }
     var amount by remember { mutableStateOf("") }
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
@@ -589,19 +590,29 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         Text("To network:")
         destinations.forEachIndexed { i, d ->
             if (i == destIndex) {
-                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             } else {
-                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             }
         }
         val selectedDest = destinations.getOrNull(destIndex)
         if (selectedDest != null && selectedDest in provider.nearDestinations()) {
             val onlyNear = selectedDest !in provider.bridgeDestinations()
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) useNear = it }, enabled = !onlyNear)
+                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) useZeroX = false } }, enabled = !onlyNear)
                 Text(
                     (if (onlyNear) "Only available through NEAR Intents: " else "Use NEAR Intents instead: ") +
                         "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap, native coin only.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        if (selectedDest != null && from != null && selectedDest in provider.zeroXDestinations() && !useNear) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = useZeroX, onCheckedChange = { useZeroX = it })
+                Text(
+                    "Use 0x instead (routed over Across): the wallet checks every part of the transaction (contract, amount, your own " +
+                        "address as recipient, no hidden message) and refuses other 0x providers. 0x keeps about 0.15%. Tokens only.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -642,7 +653,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         }
         if (vm.sending) CircularProgressIndicator()
         Button(
-            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear) } },
+            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX) } },
             enabled = !vm.sending && amount.isNotBlank() && destinations.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Get quote") }

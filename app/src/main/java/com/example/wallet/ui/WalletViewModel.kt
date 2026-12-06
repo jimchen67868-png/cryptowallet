@@ -492,7 +492,7 @@ class WalletViewModel(
 
     fun requestBridgeQuote(
         chain: Chain, from: TokenBalance?, dest: Chain, amountText: String,
-        thenSwapTo: SwapAsset? = null, useNear: Boolean = false
+        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false
     ) {
         val provider = providers.first { it.chain == chain }
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
@@ -515,10 +515,13 @@ class WalletViewModel(
                 message = "The NEAR Intents route is limited to about \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} per swap."; return
             }
         }
+        val viaZeroX = !viaNear && useZeroX && dest in provider.zeroXDestinations()
+        if (viaZeroX && from == null) { message = "The 0x route moves tokens such as USDC, not ${chain.symbol} itself."; return }
         sending = true
         viewModelScope.launch(guard) {
             runCatching {
                 val q = if (viaNear) provider.quoteNearIntents(acc.address, fromAsset, dest, destAddress, amount)
+                else if (viaZeroX) provider.quoteZeroXBridge(acc.address, fromAsset, dest, destAddress, amount)
                 else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
                 if (viaNear) nearLossCheck(q)
                 q to (if (viaNear) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })

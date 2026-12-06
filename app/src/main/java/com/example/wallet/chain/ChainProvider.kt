@@ -127,6 +127,12 @@ interface ChainProvider {
     suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("NEAR Intents is not available for ${chain.label}")
 
+    /** Networks this provider can reach through the optional 0x route (Across routes only, fully checked; see [ZeroXBridgeGuard]). */
+    fun zeroXDestinations(): List<Chain> = emptyList()
+
+    suspend fun quoteZeroXBridge(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        throw UnsupportedOperationException("The 0x route is not available for ${chain.label}")
+
     /** One-paragraph description of the bridge provider for the bridge screen, or null for the default (LI.FI). */
     val bridgeProviderNote: String? get() = null
 

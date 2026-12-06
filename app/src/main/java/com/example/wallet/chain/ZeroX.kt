@@ -49,6 +49,26 @@ class ZeroXProxyClient(
         return ZeroXGuard.parse(body)
     }
 
+    /**
+     * 0x Cross-Chain API (beta) routes for one origin/destination pair. Up to 10 are requested; the caller keeps only Across routes
+     * and checks each one, because the destination, recipient and amounts of other providers cannot be read from their transactions.
+     */
+    fun crossChainQuotes(
+        originChainId: Long, destChainId: Long, sellToken: String, buyToken: String, sellAmount: BigInteger, user: String, slippageBps: Int
+    ): List<ZeroXBridgeQuote> {
+        if (!isConfigured) throw IOException("0x is not set up in this build (ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN).")
+        val url = "$base/cross-chain/quotes?originChain=$originChainId&destinationChain=$destChainId&sellToken=${enc(sellToken)}" +
+            "&buyToken=${enc(buyToken)}&sellAmount=$sellAmount&originAddress=${enc(user)}&destinationAddress=${enc(user)}" +
+            "&sortQuotesBy=price&maxNumQuotes=10&slippageBps=$slippageBps"
+        val (status, body) = try {
+            transport(url, mapOf("X-App-Token" to token, "Accept" to "application/json"))
+        } catch (e: IOException) {
+            throw IOException("Could not reach the 0x service: ${e.message.orEmpty().replace(token, "***").take(120)}")
+        }
+        if (status !in 200..299) throw IOException(errorMessage(status, body))
+        return ZeroXBridgeGuard.parse(body)
+    }
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     internal companion object {
