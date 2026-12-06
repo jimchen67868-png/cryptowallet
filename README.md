@@ -421,3 +421,25 @@ canonical, so nothing can hide in the encoding. Approval is for exactly the amou
 
 **Untested live.** Not known: how the Settler treats the amounts at run time (the checks cap what 0x can take and what you can lose); only Base to Arbitrum has been captured;
 the registry check needs a node and is not unit-tested; arrival is not tracked by the app beyond your balance on the destination network.
+
+## Swaps.xyz proxy (capture step; the app does not use it yet)
+`proxy/swaps-worker.js` is a fifth Worker, for the Swaps.xyz API (`https://api-v2.swaps.xyz/api`, key in an `x-api-key` header). Its request parameters come from their OpenAPI file.
+It forwards only `GET /getQuote` (price only) and `GET /getAction` with `actionType=swap-action` (the signable transaction), adds the key itself, scrubs it from replies, and needs
+`X-App-Token`. Allowed parameters, each strictly checked: `srcChainId` / `dstChainId` (1, 8453, 42161, 137, 56), `srcToken` / `dstToken` (`native` or a 0x address), `amount` (digits),
+`swapDirection` (`exact-amount-in` only), `slippage` (0 to 300 bps), and for `getAction` also `sender` and optional `recipient` (EVM addresses). **Refused, never dropped:** the other action
+types (`evm-calldata-tx` would let a caller submit arbitrary calldata), `to`/`data`/`value`/`erc20*`, `refundTo`, `appFees`, `returnDepositAddress`, `gasless`, `bridgeIds`, `solanaSponsor`
+and the Polymarket fields. Secrets: `SWAPS_API_KEY` (your own key from Swaps.xyz; do not use the demo key printed in their docs) and `APP_TOKEN` (a token of its own).
+Tests: `node --test swaps-worker.test.mjs`.
+
+Deploy like the 0x Worker (name it e.g. `wallet-swaps-proxy`), then capture one price and one transaction (nothing is signed or sent):
+```
+export SPROXY=https://wallet-swaps-proxy.YOURNAME.workers.dev
+export STOKEN=the_token_you_made
+ME=0xYOUR_ADDRESS
+USDC_BASE=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
+USDC_ARB=0xaf88d065e77c8cC2239327C5EDb3A432268e5831
+curl -s -H "X-App-Token: $STOKEN" "$SPROXY/getQuote?srcChainId=8453&srcToken=$USDC_BASE&dstChainId=42161&dstToken=$USDC_ARB&amount=10000000&swapDirection=exact-amount-in&slippage=50" | tee swaps-quote.json | jq .
+curl -s -H "X-App-Token: $STOKEN" "$SPROXY/getAction?actionType=swap-action&sender=$ME&recipient=$ME&srcChainId=8453&srcToken=$USDC_BASE&dstChainId=42161&dstToken=$USDC_ARB&amount=10000000&swapDirection=exact-amount-in&slippage=50" | tee swaps-action.json | jq .
+```
+What the app can safely do with a Swaps.xyz transaction is decided only after a real `getAction` response has been read: which contract it calls, whether the destination, recipient and
+amounts can be read from the transaction, and which bridge it uses. Routes whose destination cannot be verified from the transaction are not signed (same rule as 0x cross-chain).

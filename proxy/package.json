@@ -2,5 +2,5 @@
   "name": "wallet-across-proxy",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test worker.test.mjs relay-worker.test.mjs zerox-worker.test.mjs rango-worker.test.mjs nodereal-worker.test.mjs" }
+  "scripts": { "test": "node --test worker.test.mjs relay-worker.test.mjs zerox-worker.test.mjs rango-worker.test.mjs nodereal-worker.test.mjs swaps-worker.test.mjs" }
 }
