@@ -403,10 +403,13 @@ turn 0x off on that chain. Capture one quote per chain (same curl, other `chainI
 documents that as "Settler is paused"), the app refuses to sign.
 
 ### 0x cross-chain (beta): Across routes only
-On the bridge screen, for token transfers (such as USDC) between Ethereum, Base, Arbitrum and Polygon, a checkbox "Use 0x instead (routed over Across)" asks the 0x
+On the bridge screen, for token transfers (such as USDC) between Ethereum, Base, Arbitrum, Polygon and BNB Chain, a checkbox "Use 0x instead (routed over Across)" asks the 0x
 Cross-Chain API (through the same proxy, `GET /cross-chain/quotes`, up to 10 routes). **Only routes whose provider is `across_v4` are ever used**, because Across is the only one
 whose transaction spells out where the money goes. Relay hides the destination behind an order id and Mayan was not decoded, so those routes are discarded, never signed.
-(BNB Chain is excluded: its USDC/USDT have 18 decimals and no SpokePool is pinned for it.) The same route already exists natively through LI.FI/Across, where the wallet
+BNB Chain works because it has a second real capture (`bnb_to_base_usdc_cross_chain.json`: 18-decimal USDC in, 6-decimal USDC out); the payout check compares amounts on a
+common scale, and BNB's Across SpokePool is pinned from Across's own documentation ("Integrate BNB Smart Chain": `0x4e8E101924eDE233C13e2D8622DC8aED2872d505`), which is also what the
+captured quote deposits into. Bridge Settlers differ per chain (Base `0x7d19...f466`, BNB `0xb9a4...15d8`), so they are never pinned: 0x's on-chain registry confirms them. Only
+BNB to Base has been captured with BNB as origin; any pair to or from BNB uses the same checks. The same route already exists natively through LI.FI/Across, where the wallet
 builds more of the call itself; the 0x option is an extra, not a replacement. Its own fee is about 0.15%.
 
 `ZeroXBridgeGuard` decodes the whole transaction (from a real capture, `app/src/test/resources/zerox/base_to_arbitrum_usdc_cross_chain.json`, wallet address replaced by `0x1111...`)

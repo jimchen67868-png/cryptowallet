@@ -30,8 +30,8 @@ class ZeroXBridgeTest {
 
     private fun validate(
         q: ZeroXBridgeQuote = across, origin: Long = 8453L, dest: Long = 42161L, spoke: String = baseSpoke, user: String = this.user,
-        sell: String = usdcBase, buy: String = usdcArb, amountIn: BigInteger = amount
-    ) = ZeroXBridgeGuard.validate(q, origin, dest, spoke, user, sell, buy, amountIn)
+        sell: String = usdcBase, buy: String = usdcArb, amountIn: BigInteger = amount, inDec: Int = 6, outDec: Int = 6
+    ) = ZeroXBridgeGuard.validate(q, origin, dest, spoke, user, sell, buy, amountIn, inDec, outDec)
 
     private fun withData(data: String, q: ZeroXBridgeQuote = across) = ZeroXBridgeQuote(
         q.provider, q.originChainId, q.destChainId, q.sellToken, q.buyToken, q.sellAmount, q.buyAmount, q.minBuyAmount,
@@ -218,5 +218,67 @@ class ZeroXBridgeTest {
         try { off.crossChainQuotes(8453L, 42161L, usdcBase, usdcArb, amount, user, 50); fail() } catch (e: IOException) {
             assertTrue(e.message!!.contains("not set up"))
         }
+    }
+
+    // ---- BNB Chain -> Base, a second real capture: 18-decimal USDC in, 6-decimal USDC out, BNB's own SpokePool and bridge Settler ----
+
+    private val bnbJson = javaClass.getResourceAsStream("/zerox/bnb_to_base_usdc_cross_chain.json")!!.bufferedReader().readText()
+    private val bnb = ZeroXBridgeGuard.parse(bnbJson).single()
+    private val usdcBnb = "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"
+    private val tenBnb = BigInteger("10000000000000000000")
+    private val bnbSpoke = "0x4e8e101924ede233c13e2d8622dc8aed2872d505"
+
+    private fun validateBnb(
+        q: ZeroXBridgeQuote = bnb, spoke: String = bnbSpoke, inDec: Int = 18, outDec: Int = 6, amountIn: BigInteger = tenBnb
+    ) = ZeroXBridgeGuard.validate(q, 56L, 8453L, spoke, user, usdcBnb, usdcBase, amountIn, inDec, outDec)
+
+    @Test fun theRealBnbQuotePassesEveryCheck() {
+        assertNull(validateBnb())
+        val d = ZeroXBridgeGuard.decode(bnb.data)!!
+        assertEquals("0xb9a4e0a41baae159596fa6bd4e73d0dafe3c15d8", d.operator) // BNB's bridge Settler differs from Base's: only the registry can confirm it
+        assertEquals(bnbSpoke, d.spokePool)
+        assertEquals(BigInteger("9984999999999999999"), d.inputAmount)
+        assertEquals(BigInteger("9981597"), d.outputAmount)
+        assertEquals(BigInteger.valueOf(8453), d.destChainId)
+        assertEquals(BigInteger.valueOf(1500), d.feePerMillion)
+    }
+
+    @Test fun theBnbSpokePoolIsPinnedFromAcrossDocs() {
+        assertEquals(bnbSpoke, ZeroXBridgeGuard.spokePool(56L))
+        assertEquals(baseSpoke, ZeroXBridgeGuard.spokePool(8453L))
+        for (id in listOf(1L, 8453L, 42161L, 137L, 56L)) assertNotNull("chain $id", ZeroXBridgeGuard.spokePool(id))
+        assertNull(ZeroXBridgeGuard.spokePool(10L))
+    }
+
+    @Test fun decimalsMustBeGivenCorrectly() {
+        // with the wrong decimals the payout would look like a 99.99999% loss, so the route is refused
+        assertTrue(validateBnb(inDec = 6, outDec = 6)!!.contains("pay out too little"))
+        assertTrue(validateBnb(spoke = baseSpoke)!!.contains("pinned Across SpokePool"))
+    }
+
+    @Test fun payoutCheckWorksAcrossDecimals() {
+        val ten18 = BigInteger("10000000000000000000")
+        assertTrue(ZeroXBridgeGuard.payoutIsEnough(ten18, 18, BigInteger("9981597"), 6))
+        assertTrue(ZeroXBridgeGuard.payoutIsEnough(ten18, 18, BigInteger("9800000"), 6))   // exactly 98%
+        assertFalse(ZeroXBridgeGuard.payoutIsEnough(ten18, 18, BigInteger("9799999"), 6))
+        assertFalse(ZeroXBridgeGuard.payoutIsEnough(ten18, 18, BigInteger("9000000"), 6))
+        assertTrue(ZeroXBridgeGuard.payoutIsEnough(BigInteger("10000000"), 6, BigInteger("9980000000000000000"), 18)) // 6 -> 18 decimals
+        assertFalse(ZeroXBridgeGuard.payoutIsEnough(BigInteger("10000000"), 6, BigInteger("9000000000000000000"), 18))
+        assertTrue(ZeroXBridgeGuard.payoutIsEnough(BigInteger("10000000"), 6, BigInteger("10000000"), 6))
+    }
+
+    @Test fun bnbTamperingIsCaught() {
+        val low = bnb.data.let { d ->
+            val i = d.indexOf("ed850c26") + 8 + 3 * 64 + 5 * 64
+            d.substring(0, i) + word(BigInteger("9000000")) + d.substring(i + 64)
+        }
+        val noMin = ZeroXBridgeQuote(bnb.provider, 56, 8453, bnb.sellToken, bnb.buyToken, bnb.sellAmount, bnb.buyAmount, BigInteger.ZERO, 3, false, bnb.allowanceTarget, bnb.to, low, bnb.value)
+        assertTrue(validateBnb(noMin)!!.contains("pay out too little")) // even with the quote's own minimum removed, the 98% rule catches it
+        val badRecipient = bnb.data.let { d ->
+            val i = d.indexOf("ed850c26") + 8 + 3 * 64 + 64 + 24
+            d.substring(0, i) + "22".repeat(20) + d.substring(i + 40)
+        }
+        assertTrue(validateBnb(withData(badRecipient, bnb))!!.contains("different address"))
+        assertEquals("0xb9a4e0a41baae159596fa6bd4e73d0dafe3c15d8", ZeroXBridgeGuard.settlerOf(bnb.data))
     }
 }

@@ -367,10 +367,8 @@ class EthereumProvider(
 
     override fun zeroXDestinations(): List<Chain> {
         val origin = originRoute
-        if (!zeroXEnabled || origin == null || origin.spokePool.isBlank()) return emptyList()
-        return bridgeRoutes
-            .filter { it.chain != chain && it.spokePool.isNotBlank() && ZeroXGuard.ALLOWANCE_HOLDER.containsKey(it.chainId) }
-            .map { it.chain }
+        if (!zeroXEnabled || ZeroXBridgeGuard.spokePool(origin?.chainId ?: return emptyList()) == null) return emptyList()
+        return bridgeRoutes.filter { it.chain != chain }.map { it.chain }
     }
 
     /** The best Across route that passes every check, or an exception saying why none did. */
@@ -380,7 +378,10 @@ class EthereumProvider(
         if (across.isEmpty()) throw IllegalStateException("0x offered no Across route for this pair right now. Only Across routes can be checked, so no other route is used.")
         var firstError: String? = null
         val best = across.sortedByDescending { it.buyAmount }.firstOrNull { q ->
-            val err = ZeroXBridgeGuard.validate(q, plan.route.chainId, plan.dest.chainId, plan.route.spokePool, user, plan.inputToken, plan.outputToken, raw)
+            val err = ZeroXBridgeGuard.validate(
+                q, plan.route.chainId, plan.dest.chainId, ZeroXBridgeGuard.spokePool(plan.route.chainId).orEmpty(), user,
+                plan.inputToken, plan.outputToken, raw, plan.decimals, plan.outDecimals
+            )
             if (err != null && firstError == null) firstError = err
             err == null
         } ?: throw IllegalStateException(firstError ?: "No 0x route passed the checks")
@@ -393,9 +394,7 @@ class EthereumProvider(
         check(zeroXDestinations().contains(dest)) { "The 0x route is not available from ${chain.label} to ${dest.label}" }
         check(from.id != null) { "The 0x route moves tokens such as USDC, not ${chain.symbol} itself." }
         check(destAddress.equals(user, ignoreCase = true)) { "The 0x route sends to your own address, which is the same on every EVM network." }
-        val plan = bridgePlan(from, dest)
-        check(plan.decimals == plan.outDecimals) { "${from.symbol} has different decimals on ${dest.label}, which the 0x route does not handle." }
-        return plan
+        return bridgePlan(from, dest) // decimals may differ between networks (BNB Chain's USDC has 18): the guard compares on a common scale
     }
 
     override suspend fun quoteZeroXBridge(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
@@ -406,9 +405,12 @@ class EthereumProvider(
             val q = checkedZeroXBridge(api, userAddress, plan, raw)
             val out = ZeroXBridgeGuard.decode(q.data)!!.outputAmount
             val holder = ZeroXGuard.ALLOWANCE_HOLDER.getValue(chainId)
+            // The cost, in units of what you send: the amount minus the payout converted to the sending token's decimals.
+            val outInSendUnits = if (plan.decimals >= plan.outDecimals) out.multiply(BigInteger.TEN.pow(plan.decimals - plan.outDecimals))
+            else out.divide(BigInteger.TEN.pow(plan.outDecimals - plan.decimals))
             BridgeQuote(
                 chain = chain, destChain = dest, from = from, amountInRaw = raw, amountOutRaw = out,
-                feeRaw = (raw - out).max(BigInteger.ZERO), decimals = plan.decimals, outSymbol = plan.outSymbol,
+                feeRaw = (raw - outInSendUnits).max(BigInteger.ZERO), decimals = plan.decimals, outSymbol = plan.outSymbol,
                 etaSeconds = q.etaSeconds, needsApproval = allowance(from.id!!, userAddress, holder) < raw,
                 payload = ZeroXBridgePlan(), destAddress = destAddress, outDecimals = plan.outDecimals, minOutRaw = out,
                 note = "Sent through 0x, which routes it over Across. The wallet checked the transaction: it goes to 0x's pinned contract, " +

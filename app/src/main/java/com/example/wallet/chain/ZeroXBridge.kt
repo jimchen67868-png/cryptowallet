@@ -50,6 +50,16 @@ internal object ZeroXBridgeGuard {
     /** The same cap on the fee action's own scale (1,000,000 = 100%): the captured quote has 1500 = 0.15%. */
     private const val MAX_FEE_PER_MILLION = 5000
 
+    /**
+     * The Across SpokePool of each supported origin chain. Ethereum, Base, Arbitrum and Polygon come from the app's own pinned list
+     * ([AcrossRoutes], EIP-55 checked in its tests). BNB Chain's is from Across's documentation ("Integrate BNB Smart Chain"), which
+     * names 0x4e8E101924eDE233C13e2D8622DC8aED2872d505, and it is the contract the captured 0x quote deposits into. [AcrossRoutes] keeps
+     * its BNB entry empty because LI.FI, not the wallet, calls the SpokePool there; this map is only for checking 0x's deposit.
+     */
+    fun spokePool(chainId: Long): String? =
+        if (chainId == 56L) "0x4e8e101924ede233c13e2d8622dc8aed2872d505"
+        else AcrossRoutes.MAINNET.firstOrNull { it.chainId == chainId }?.spokePool?.takeIf { it.isNotBlank() }
+
     /** Bridge Settler = registry feature 5 (the taker Settler used for plain swaps is feature 2). */
     const val BRIDGE_FEATURE = 5
 
@@ -186,10 +196,20 @@ internal object ZeroXBridgeGuard {
         return if (body.length == 192 + expected * 2) out else null
     }
 
+    /**
+     * True if [outAmount] (in [outDecimals] units) is at least (100 - [MAX_LOSS_BPS]/100)% of [amountIn] (in [inDecimals] units). The two
+     * sides can have different decimals (BNB Chain's USDC has 18, Base's has 6), so both are compared on a common scale.
+     */
+    fun payoutIsEnough(amountIn: BigInteger, inDecimals: Int, outAmount: BigInteger, outDecimals: Int): Boolean {
+        val left = outAmount.multiply(BigInteger.TEN.pow(inDecimals)).multiply(BigInteger.valueOf(10_000L))
+        val right = amountIn.multiply(BigInteger.TEN.pow(outDecimals)).multiply(BigInteger.valueOf((10_000 - MAX_LOSS_BPS).toLong()))
+        return left >= right
+    }
+
     /** Returns an error message, or null if the quote does exactly what the user asked for. */
     fun validate(
         q: ZeroXBridgeQuote, originChainId: Long, destChainId: Long, spokePool: String, user: String,
-        sellToken: String, buyToken: String, amountIn: BigInteger
+        sellToken: String, buyToken: String, amountIn: BigInteger, inDecimals: Int, outDecimals: Int
     ): String? {
         val holder = ZeroXGuard.ALLOWANCE_HOLDER[originChainId] ?: return "0x is not enabled on this network"
         if (q.provider != ACROSS) return "Only Across routes can be checked, so ${q.provider} is not used"
@@ -215,8 +235,7 @@ internal object ZeroXBridgeGuard {
         if (d.inputAmount > amountIn || d.inputAmount.multiply(BigInteger.valueOf(10_000)) < amountIn.multiply(BigInteger.valueOf((10_000 - MAX_FEE_BPS).toLong()))) {
             return "The 0x route deposits less than the allowed share of your amount"
         }
-        if (d.outputAmount < q.minBuyAmount ||
-            d.outputAmount.multiply(BigInteger.valueOf(10_000)) < amountIn.multiply(BigInteger.valueOf((10_000 - MAX_LOSS_BPS).toLong()))) {
+        if (d.outputAmount < q.minBuyAmount || !payoutIsEnough(amountIn, inDecimals, d.outputAmount, outDecimals)) {
             return "The 0x route would pay out too little (more than ${MAX_LOSS_BPS / 100.0}% cost)"
         }
         return null
