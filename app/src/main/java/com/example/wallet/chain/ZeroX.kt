@@ -64,7 +64,11 @@ class ZeroXProxyClient(
      */
     fun crossChainQuotes(
         originChainId: Long, destChainId: Long, sellToken: String, buyToken: String, sellAmount: BigInteger, user: String, slippageBps: Int
-    ): List<ZeroXBridgeQuote> {
+    ): List<ZeroXBridgeQuote> = crossChainOffers(originChainId, destChainId, sellToken, buyToken, sellAmount, user, slippageBps).quotes
+
+    fun crossChainOffers(
+        originChainId: Long, destChainId: Long, sellToken: String, buyToken: String, sellAmount: BigInteger, user: String, slippageBps: Int
+    ): ZeroXBridgeOffers {
         if (!isConfigured) throw IOException("0x is not set up in this build (ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN).")
         val url = "$base/cross-chain/quotes?originChain=$originChainId&destinationChain=$destChainId&sellToken=${enc(sellToken)}" +
             "&buyToken=${enc(buyToken)}&sellAmount=$sellAmount&originAddress=${enc(user)}&destinationAddress=${enc(user)}" +
@@ -75,7 +79,7 @@ class ZeroXProxyClient(
             throw IOException("Could not reach the 0x service: ${e.message.orEmpty().replace(token, "***").take(120)}")
         }
         if (status !in 200..299) throw IOException(errorMessage(status, body))
-        return ZeroXBridgeGuard.parse(body)
+        return ZeroXBridgeGuard.parseOffers(body)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

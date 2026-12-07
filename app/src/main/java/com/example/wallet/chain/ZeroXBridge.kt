@@ -23,6 +23,9 @@ class ZeroXBridgeQuote(
     val value: BigInteger
 )
 
+/** Everything 0x offered for one pair: the single-bridge routes the wallet can read, and the names of the rest (never signed), for explaining a refusal. */
+class ZeroXBridgeOffers(val quotes: List<ZeroXBridgeQuote>, val skipped: List<String>)
+
 /** Marks a [BridgeQuote] that must be executed through the 0x cross-chain route. Carries nothing: everything is re-fetched and re-checked at send time. */
 class ZeroXBridgePlan
 
@@ -70,15 +73,31 @@ internal object ZeroXBridgeGuard {
     private const val ERC20_TRANSFER = "a9059cbb"
     private const val ACROSS_TAG = "1dc0de"
 
-    fun parse(json: String): List<ZeroXBridgeQuote> {
+    fun parse(json: String): List<ZeroXBridgeQuote> = parseOffers(json).quotes
+
+    fun parseOffers(json: String): ZeroXBridgeOffers {
         val o = runCatching { JSONObject(json) }.getOrElse { throw IOException("0x sent something that is not JSON.") }
         if (!o.optBoolean("liquidityAvailable", false)) throw IllegalStateException("0x has no cross-chain route for this pair and amount.")
         val quotes = o.optJSONArray("quotes") ?: throw IllegalStateException("0x sent no quotes.")
         val allowance = if (o.isNull("allowanceTarget")) null else o.optString("allowanceTarget").ifBlank { null }
         val out = ArrayList<ZeroXBridgeQuote>()
-        for (i in 0 until quotes.length()) runCatching { parseOne(quotes.getJSONObject(i), allowance) }.getOrNull()?.let(out::add)
-        return out
+        val skipped = ArrayList<String>()
+        for (i in 0 until quotes.length()) {
+            val q = quotes.optJSONObject(i) ?: continue
+            val parsed = runCatching { parseOne(q, allowance) }.getOrNull()
+            if (parsed != null) out.add(parsed) else skipped.add(labelOf(q))
+        }
+        return ZeroXBridgeOffers(out, skipped.distinct())
     }
+
+    /** "swap+relay" style label for a route the wallet cannot read (several steps, or not an EVM transaction). Only names, no data. */
+    private fun labelOf(q: JSONObject): String = runCatching {
+        val steps = q.getJSONArray("steps")
+        (0 until steps.length()).joinToString("+") { i ->
+            val s = steps.getJSONObject(i)
+            if (s.optString("type") == "bridge") s.optString("provider", "bridge") else s.optString("type", "step")
+        }.ifBlank { "unknown" }
+    }.getOrDefault("unknown").take(60)
 
     private fun parseOne(q: JSONObject, allowanceTarget: String?): ZeroXBridgeQuote {
         fun big(s: String?): BigInteger = s?.takeIf { it.isNotBlank() && it.all { c -> c in '0'..'9' } }?.let { BigInteger(it) }

@@ -381,9 +381,16 @@ class EthereumProvider(
 
     /** The best Across route that passes every check, or an exception saying why none did. */
     private fun checkedZeroXBridge(api: ZeroXProxyClient, user: String, plan: BridgePlan, raw: BigInteger): ZeroXBridgeQuote {
-        val across = api.crossChainQuotes(plan.route.chainId, plan.dest.chainId, plan.inputToken, plan.outputToken, raw, user, SWAP_SLIPPAGE_BPS)
-            .filter { it.provider == ZeroXBridgeGuard.ACROSS }
-        if (across.isEmpty()) throw IllegalStateException("0x offered no Across route for this pair right now. Only Across routes can be checked, so no other route is used.")
+        val offers = api.crossChainOffers(plan.route.chainId, plan.dest.chainId, plan.inputToken, plan.outputToken, raw, user, SWAP_SLIPPAGE_BPS)
+        val across = offers.quotes.filter { it.provider == ZeroXBridgeGuard.ACROSS }
+        if (across.isEmpty()) {
+            val offered = (offers.quotes.map { it.provider } + offers.skipped).distinct()
+            throw IllegalStateException(
+                "0x offered no Across route for this pair and amount right now" +
+                    (if (offered.isEmpty()) " (it offered no route at all)" else " (it offered: ${offered.joinToString(", ")})") +
+                    ". Only Across routes can be checked, so no other route is used. Very small amounts often have no Across route: try 10 or more, or use the normal route."
+            )
+        }
         var firstError: String? = null
         val best = across.sortedByDescending { it.buyAmount }.firstOrNull { q ->
             val err = ZeroXBridgeGuard.validate(

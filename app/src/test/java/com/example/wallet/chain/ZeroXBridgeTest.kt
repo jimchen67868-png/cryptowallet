@@ -191,6 +191,19 @@ class ZeroXBridgeTest {
         assertTrue(ZeroXBridgeGuard.parse("""{"liquidityAvailable":true,"quotes":[{"steps":[]},{"junk":1}]}""").isEmpty())
     }
 
+    @Test fun offersNameTheRoutesTheWalletCannotRead() {
+        val twoStep = """{"liquidityAvailable":true,"quotes":[
+            {"steps":[{"type":"swap"},{"type":"bridge","provider":"near_intents"}]},
+            {"steps":[{"type":"bridge","provider":"mayan_swift"}]},
+            {"junk":1}]}"""
+        val o = ZeroXBridgeGuard.parseOffers(twoStep)
+        assertTrue(o.quotes.isEmpty())
+        assertEquals(listOf("swap+near_intents", "mayan_swift", "unknown"), o.skipped)
+        val real = ZeroXBridgeGuard.parseOffers(json)
+        assertEquals(listOf("across_v4", "relay"), real.quotes.map { it.provider })
+        assertTrue(real.skipped.isEmpty())
+    }
+
     // ---- client ----
 
     private val token = "proxy-token-0123456789"
