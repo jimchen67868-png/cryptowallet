@@ -21,7 +21,20 @@ class AppSettings(context: Context) {
             .getOrDefault(Network.TESTNET)
         set(value) { prefs.edit().putString(KEY_NETWORK, value.name).apply() }
 
+    /** The page the user was on when the app locked (see ui/ScreenMemory). Not secret: a page name and a network, nothing else. */
+    val rememberedScreen: String? get() = prefs.getString(KEY_SCREEN, null)
+    val rememberedScreenAt: Long get() = prefs.getLong(KEY_SCREEN_AT, 0L)
+
+    fun rememberScreen(code: String?) {
+        val e = prefs.edit()
+        if (code == null) e.remove(KEY_SCREEN).remove(KEY_SCREEN_AT)
+        else e.putString(KEY_SCREEN, code).putLong(KEY_SCREEN_AT, System.currentTimeMillis())
+        e.apply()
+    }
+
     private companion object {
         const val KEY_NETWORK = "network"
+        const val KEY_SCREEN = "last_screen"
+        const val KEY_SCREEN_AT = "last_screen_at"
     }
 }

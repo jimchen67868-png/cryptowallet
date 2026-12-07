@@ -106,6 +106,9 @@ class WalletViewModel(
 
     var screen by mutableStateOf<Screen>(if (repo.hasWallet()) Screen.Locked else Screen.Welcome)
         private set
+
+    /** The page (with any selected token) the user was on when the app locked, so unlocking returns to it instead of to Home. */
+    private var returnScreen: Screen? = null
     var pendingWords by mutableStateOf<List<String>>(emptyList())
         private set
     var confirmIndices by mutableStateOf<List<Int>>(emptyList())
@@ -222,6 +225,8 @@ class WalletViewModel(
 
     fun resetWallet() {
         lock(force = true)
+        returnScreen = null
+        settings.rememberScreen(null)
         repo.wipe()
         screen = Screen.Welcome
     }
@@ -237,7 +242,11 @@ class WalletViewModel(
             lock(force = true)
             return
         }
-        screen = Screen.Home
+        // Return to the page the user was on (in memory if the app stayed alive, else the remembered page if recent), not always to Home.
+        val back = returnScreen ?: ScreenMemory.decode(settings.rememberedScreen, settings.rememberedScreenAt, System.currentTimeMillis())
+        returnScreen = null
+        settings.rememberScreen(null)
+        screen = back?.takeIf { s -> ScreenMemory.chainOf(s)?.let { c -> providers.any { it.chain == c } } ?: true } ?: Screen.Home
         refreshBalances()
         resumeBridgeJobs()
     }
@@ -245,6 +254,12 @@ class WalletViewModel(
     /** Wipes the seed from memory. Called when the app goes to the background. */
     fun lock(force: Boolean = false) {
         if (seed == null && !force) return
+        if (seed != null) {
+            // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.
+            val code = ScreenMemory.encode(screen)
+            returnScreen = if (code != null) screen else null
+            settings.rememberScreen(code)
+        }
         seed?.fill(0)
         seed = null
         accounts = emptyList()

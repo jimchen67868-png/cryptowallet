@@ -443,3 +443,9 @@ curl -s -H "X-App-Token: $STOKEN" "$SPROXY/getAction?actionType=swap-action&send
 ```
 What the app can safely do with a Swaps.xyz transaction is decided only after a real `getAction` response has been read: which contract it calls, whether the destination, recipient and
 amounts can be read from the transaction, and which bridge it uses. Routes whose destination cannot be verified from the transaction are not signed (same rule as 0x cross-chain).
+
+## Returning to the page after the app was in the background
+The app locks (and wipes the seed from memory) whenever it leaves the foreground, and unlocking used to start at Home. It now returns to the page you were on: Receive, Send, History,
+Swap, Bridge or Network settings. In memory the whole page comes back (with the selected token); after Android has killed the app, only the page and its network come back (30 minutes at most,
+then Home). Nothing but a page name and a network is stored: no amounts, addresses, quotes or secrets, and the recovery-phrase, import and setup pages are never remembered. What you had typed
+on the page (amount, address) is not kept, and a quote you were confirming is dropped on lock as before, so you start the action again.
