@@ -306,7 +306,7 @@ class EthereumProvider(
     }
 
     private val zeroXEnabled: Boolean
-        get() = zeroX != null && !isTestnet && ZeroXGuard.ALLOWANCE_HOLDER.containsKey(chainId)
+        get() = zeroX?.isConfigured == true && !isTestnet && ZeroXGuard.ALLOWANCE_HOLDER.containsKey(chainId)
 
     override suspend fun quoteSwap(
         userAddress: String, from: SwapAsset, to: SwapAsset, amount: BigDecimal
@@ -367,8 +367,8 @@ class EthereumProvider(
 
     override fun zeroXStatus(): String? = when {
         isTestnet || !ZeroXGuard.ALLOWANCE_HOLDER.containsKey(chainId) -> null
-        zeroX == null -> "0x is not in this build: ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN were empty when this APK was built. " +
-            "Add them in GitHub (Settings, Secrets and variables, Actions), run the workflow again and install the new APK."
+        zeroX == null || !zeroX.isConfigured -> "0x is not set up in this build: ${zeroX?.problem() ?: "no 0x settings."} " +
+            "Fix them in GitHub (Settings, Secrets and variables, Actions: variable ZEROX_PROXY_URL, secret ZEROX_PROXY_TOKEN), run the workflow again and install the new APK."
         ZeroXBridgeGuard.spokePool(chainId) == null -> "0x is not available from ${chain.label}."
         else -> null
     }

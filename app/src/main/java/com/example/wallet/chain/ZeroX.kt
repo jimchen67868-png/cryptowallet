@@ -36,6 +36,16 @@ class ZeroXProxyClient(
     /** Only an https proxy with a token counts. Plain http would put the app token on the wire in clear. */
     val isConfigured: Boolean get() = base.startsWith("https://") && base.length > "https://".length && token.isNotBlank()
 
+    /** Why [isConfigured] is false, for the on-screen note. Shows at most the first characters of the address, never the token. Null if configured. */
+    fun problem(): String? = when {
+        isConfigured -> null
+        base.isBlank() && token.isBlank() -> "ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN are both empty in this APK."
+        base.isBlank() -> "ZEROX_PROXY_URL is empty in this APK."
+        !base.startsWith("https://") -> "ZEROX_PROXY_URL must be just the address starting with https:// (no 'export', no quotes), but this APK has \"${base.take(14)}\u2026\"."
+        base.length <= "https://".length -> "ZEROX_PROXY_URL is only \"https://\"."
+        else -> "ZEROX_PROXY_TOKEN is empty in this APK."
+    }
+
     fun quote(chainId: Long, sellToken: String, buyToken: String, sellAmount: BigInteger, taker: String, slippageBps: Int): ZeroXQuote {
         if (!isConfigured) throw IOException("0x is not set up in this build (ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN).")
         val url = "$base/swap/allowance-holder/quote?chainId=$chainId&sellToken=${enc(sellToken)}&buyToken=${enc(buyToken)}" +

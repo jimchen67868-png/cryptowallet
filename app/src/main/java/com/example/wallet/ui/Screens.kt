@@ -520,6 +520,8 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
         if (unitPrice != null && typed != null && typed.signum() > 0) {
             Text("≈ ${formatUsd(typed.toDouble() * unitPrice)}", style = MaterialTheme.typography.bodySmall)
         }
+        // Say why 0x is not being compared (only for token swaps, where it applies) instead of hiding it silently.
+        provider.zeroXStatus()?.takeIf { from?.id != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (vm.sending) CircularProgressIndicator()
         Button(
             onClick = { options.getOrNull(toIndex)?.let { vm.requestSwapQuote(chain, from, it, amount) } },

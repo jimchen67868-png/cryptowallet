@@ -186,6 +186,18 @@ class ZeroXTest {
         assertTrue(ZeroXProxyClient("https://x.example/", token).isConfigured)
     }
 
+    @Test fun problemExplainsWhyItIsNotConfiguredWithoutShowingTheToken() {
+        assertNull(ZeroXProxyClient("https://x.example", token).problem())
+        assertTrue(ZeroXProxyClient("", "").problem()!!.contains("both empty"))
+        assertTrue(ZeroXProxyClient("", token).problem()!!.contains("ZEROX_PROXY_URL is empty"))
+        assertTrue(ZeroXProxyClient("https://x.example", "").problem()!!.contains("ZEROX_PROXY_TOKEN is empty"))
+        assertTrue(ZeroXProxyClient("https://", token).problem()!!.contains("only"))
+        val pasted = ZeroXProxyClient("export ZPROXY=https://wallet.example.workers.dev", token).problem()!!
+        assertTrue(pasted.contains("must be just the address") && pasted.contains("export ZPROXY="))
+        assertFalse(pasted.contains("wallet.example")) // only the first 14 characters are echoed
+        assertFalse(ZeroXProxyClient("http://x.example", token).problem()!!.contains(token))
+    }
+
     @Test fun clientBuildsTheProxyRequestAndParsesTheReply() {
         var seenUrl = ""
         var seenHeaders: Map<String, String> = emptyMap()

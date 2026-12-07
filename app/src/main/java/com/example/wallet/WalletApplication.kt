@@ -48,8 +48,7 @@ class AppContainer(context: Context) {
     val explorerKeys = ExplorerKeyStore(context)
 
     /** 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy). */
-    private val zeroXClient: com.example.wallet.chain.ZeroXProxyClient? =
-        com.example.wallet.chain.ZeroXProxyClient().takeIf { it.isConfigured }
+    private val zeroXClient: com.example.wallet.chain.ZeroXProxyClient = com.example.wallet.chain.ZeroXProxyClient()
 
     // Custom tokens are stored per network so testnet contracts never leak into mainnet.
     private val testnetTokens = TokenStore(context)
