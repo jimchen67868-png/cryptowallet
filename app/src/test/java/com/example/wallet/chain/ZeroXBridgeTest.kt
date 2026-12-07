@@ -199,6 +199,7 @@ class ZeroXBridgeTest {
         val o = ZeroXBridgeGuard.parseOffers(twoStep)
         assertTrue(o.quotes.isEmpty())
         assertEquals(listOf("swap+near_intents", "mayan_swift", "unknown"), o.skipped)
+        assertEquals("the raw reply is kept so the app can offer it for copying", twoStep, o.raw)
         val real = ZeroXBridgeGuard.parseOffers(json)
         assertEquals(listOf("across_v4", "relay"), real.quotes.map { it.provider })
         assertTrue(real.skipped.isEmpty())

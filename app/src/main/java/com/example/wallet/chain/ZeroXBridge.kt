@@ -24,7 +24,10 @@ class ZeroXBridgeQuote(
 )
 
 /** Everything 0x offered for one pair: the single-bridge routes the wallet can read, and the names of the rest (never signed), for explaining a refusal. */
-class ZeroXBridgeOffers(val quotes: List<ZeroXBridgeQuote>, val skipped: List<String>)
+class ZeroXBridgeOffers(val quotes: List<ZeroXBridgeQuote>, val skipped: List<String>, val raw: String = "")
+
+/** No Across route was available. Carries 0x's raw reply (public data) so the app can offer it for copying when a new provider is to be examined. */
+class ZeroXNoAcrossRoute(message: String, val raw: String) : IllegalStateException(message)
 
 /** Marks a [BridgeQuote] that must be executed through the 0x cross-chain route. Carries nothing: everything is re-fetched and re-checked at send time. */
 class ZeroXBridgePlan
@@ -87,7 +90,7 @@ internal object ZeroXBridgeGuard {
             val parsed = runCatching { parseOne(q, allowance) }.getOrNull()
             if (parsed != null) out.add(parsed) else skipped.add(labelOf(q))
         }
-        return ZeroXBridgeOffers(out, skipped.distinct())
+        return ZeroXBridgeOffers(out, skipped.distinct(), json)
     }
 
     /** "swap+relay" style label for a route the wallet cannot read (several steps, or not an EVM transaction). Only names, no data. */

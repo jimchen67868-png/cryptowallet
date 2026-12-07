@@ -107,6 +107,10 @@ class WalletViewModel(
     var screen by mutableStateOf<Screen>(if (repo.hasWallet()) Screen.Locked else Screen.Welcome)
         private set
 
+    /** What the snackbar's Copy button copies instead of the message itself, when there is more to hand over (see requestBridgeQuote). */
+    var copyPayload by mutableStateOf<String?>(null)
+        private set
+
     /** The page (with any selected token) the user was on when the app locked, so unlocking returns to it instead of to Home. */
     private var returnScreen: Screen? = null
     var pendingWords by mutableStateOf<List<String>>(emptyList())
@@ -166,7 +170,7 @@ class WalletViewModel(
             screen == Screen.NetworkSettings || screen == Screen.MainnetWarning ||
             screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import
 
-    fun clearMessage() { message = null }
+    fun clearMessage() { message = null; copyPayload = null }
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
@@ -542,7 +546,11 @@ class WalletViewModel(
                 q to (if (viaNear) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
                 .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo }
-                .onFailure { message = it.message ?: "Could not get a bridge quote" }
+                .onFailure { e ->
+                    // For a 0x route the wallet cannot sign yet, Copy hands over 0x's raw reply (public data) so the route can be examined.
+                    copyPayload = (e as? com.example.wallet.chain.ZeroXNoAcrossRoute)?.let { (it.message ?: "") + "\n\n" + it.raw }
+                    message = e.message ?: "Could not get a bridge quote"
+                }
             sending = false
         }
     }

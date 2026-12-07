@@ -385,10 +385,11 @@ class EthereumProvider(
         val across = offers.quotes.filter { it.provider == ZeroXBridgeGuard.ACROSS }
         if (across.isEmpty()) {
             val offered = (offers.quotes.map { it.provider } + offers.skipped).distinct()
-            throw IllegalStateException(
+            throw ZeroXNoAcrossRoute(
                 "0x offered no Across route for this pair and amount right now" +
                     (if (offered.isEmpty()) " (it offered no route at all)" else " (it offered: ${offered.joinToString(", ")})") +
-                    ". Only Across routes can be checked, so no other route is used. Very small amounts often have no Across route: try 10 or more, or use the normal route."
+                    ". Only Across routes can be checked, so no other route is used. Very small amounts often have no Across route: try 10 or more, or use the normal route.",
+                offers.raw
             )
         }
         var firstError: String? = null

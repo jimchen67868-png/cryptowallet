@@ -449,3 +449,8 @@ The app locks (and wipes the seed from memory) whenever it leaves the foreground
 Swap, Bridge or Network settings. In memory the whole page comes back (with the selected token); after Android has killed the app, only the page and its network come back (30 minutes at most,
 then Home). Nothing but a page name and a network is stored: no amounts, addresses, quotes or secrets, and the recovery-phrase, import and setup pages are never remembered. What you had typed
 on the page (amount, address) is not kept, and a quote you were confirming is dropped on lock as before, so you start the action again.
+
+### Examining a 0x route the wallet cannot sign yet (for example Stargate)
+When 0x offers no Across route, the error message names what it did offer. Tapping **Copy** on that message copies the message plus 0x's raw reply (public data: your own address,
+token addresses, call data; no keys). Paste it where the route is to be examined. A route is only added after a real response has been decoded and its destination, recipient, amounts
+and any native-coin fee can be checked from the transaction, the same rule as for Across.

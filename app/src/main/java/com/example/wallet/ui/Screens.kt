@@ -77,7 +77,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
         vm.message?.let {
             // The app blocks screenshots (they could capture a recovery phrase), so every message can be copied and pasted instead.
             val result = snackbar.showSnackbar(it, actionLabel = "Copy", duration = androidx.compose.material3.SnackbarDuration.Long)
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) clipboard.setText(AnnotatedString(it))
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) clipboard.setText(AnnotatedString(vm.copyPayload ?: it))
             vm.clearMessage()
         }
     }
