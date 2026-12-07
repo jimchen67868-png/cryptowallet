@@ -42,7 +42,6 @@ class ZeroXProxyClient(
         base.isBlank() && token.isBlank() -> "ZEROX_PROXY_URL and ZEROX_PROXY_TOKEN are both empty in this APK."
         base.isBlank() -> "ZEROX_PROXY_URL is empty in this APK."
         !base.startsWith("https://") -> "ZEROX_PROXY_URL must be just the address starting with https:// (no 'export', no quotes), but this APK has \"${base.take(14)}\u2026\"."
-        base.length <= "https://".length -> "ZEROX_PROXY_URL is only \"https://\"."
         else -> "ZEROX_PROXY_TOKEN is empty in this APK."
     }
 

@@ -191,7 +191,8 @@ class ZeroXTest {
         assertTrue(ZeroXProxyClient("", "").problem()!!.contains("both empty"))
         assertTrue(ZeroXProxyClient("", token).problem()!!.contains("ZEROX_PROXY_URL is empty"))
         assertTrue(ZeroXProxyClient("https://x.example", "").problem()!!.contains("ZEROX_PROXY_TOKEN is empty"))
-        assertTrue(ZeroXProxyClient("https://", token).problem()!!.contains("only"))
+        // "https://" alone becomes "https:" once the trailing slash is trimmed, so it gets the same "just the address" message
+        assertTrue(ZeroXProxyClient("https://", token).problem()!!.contains("must be just the address"))
         val pasted = ZeroXProxyClient("export ZPROXY=https://wallet.example.workers.dev", token).problem()!!
         assertTrue(pasted.contains("must be just the address") && pasted.contains("export ZPROXY="))
         assertFalse(pasted.contains("wallet.example")) // only the first 14 characters are echoed
