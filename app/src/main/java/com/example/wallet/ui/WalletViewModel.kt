@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withPermit
 import com.example.wallet.data.Retry
 import java.math.BigDecimal
@@ -101,11 +102,20 @@ class WalletViewModel(
     private val settings: AppSettings,
     private val priceService: PriceService,
     bridgeStore: BridgeSwapStore,
-    private val explorerKeys: com.example.wallet.security.ExplorerKeyStore
+    private val explorerKeys: com.example.wallet.security.ExplorerKeyStore,
+    private val cctpStore: com.example.wallet.data.CctpStore
 ) : ViewModel() {
 
     var screen by mutableStateOf<Screen>(if (repo.hasWallet()) Screen.Locked else Screen.Welcome)
         private set
+
+    /** Circle CCTP burns that still have to be claimed on the destination network (mainnet only). */
+    var cctpPending by mutableStateOf<List<com.example.wallet.chain.CctpPending>>(emptyList())
+        private set
+
+    private fun reloadCctp() {
+        cctpPending = if (isTestnet) emptyList() else cctpStore.all().filter { it.claimTx == null }
+    }
 
     /** What the snackbar's Copy button copies instead of the message itself, when there is more to hand over (see requestBridgeQuote). */
     var copyPayload by mutableStateOf<String?>(null)
@@ -250,6 +260,7 @@ class WalletViewModel(
         val back = returnScreen ?: ScreenMemory.decode(settings.rememberedScreen, settings.rememberedScreenAt, System.currentTimeMillis())
         returnScreen = null
         settings.rememberScreen(null)
+        reloadCctp()
         screen = back?.takeIf { s -> ScreenMemory.chainOf(s)?.let { c -> providers.any { it.chain == c } } ?: true } ?: Screen.Home
         refreshBalances()
         resumeBridgeJobs()
@@ -511,7 +522,7 @@ class WalletViewModel(
 
     fun requestBridgeQuote(
         chain: Chain, from: TokenBalance?, dest: Chain, amountText: String,
-        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false
+        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false, cctpMode: Int = 0
     ) {
         val provider = providers.first { it.chain == chain }
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
@@ -534,12 +545,15 @@ class WalletViewModel(
                 message = "The NEAR Intents route is limited to about \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} per swap."; return
             }
         }
-        val viaZeroX = !viaNear && useZeroX && dest in provider.zeroXDestinations()
+        // cctpMode: 0 = not used, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard (native USDC only)
+        val viaCctp = !viaNear && cctpMode != 0 && dest in provider.cctpDestinations() && from?.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)
+        val viaZeroX = !viaNear && !viaCctp && useZeroX && dest in provider.zeroXDestinations()
         if (viaZeroX && from == null) { message = "The 0x route moves tokens such as USDC, not ${chain.symbol} itself."; return }
         sending = true
         viewModelScope.launch(guard) {
             runCatching {
                 val q = if (viaNear) provider.quoteNearIntents(acc.address, fromAsset, dest, destAddress, amount)
+                else if (viaCctp) provider.quoteCctp(acc.address, dest, amount, fast = cctpMode == 1)
                 else if (viaZeroX) provider.quoteZeroXBridge(acc.address, fromAsset, dest, destAddress, amount)
                 else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
                 if (viaNear) nearLossCheck(q)
@@ -593,6 +607,53 @@ class WalletViewModel(
     }
 
     fun cancelBridge() { pendingBridge = null; pendingCombo = null }
+
+    /** Stops showing a CCTP transfer (for example one that was already claimed elsewhere). Does not touch any funds. */
+    fun dismissCctp(id: String) {
+        cctpStore.remove(id)
+        reloadCctp()
+    }
+
+    /**
+     * Asks Circle whether the burn is signed; if so, checks the message names you and the burned amount, asks for your fingerprint and claims
+     * the USDC on the destination network. The destination contract verifies Circle's signature itself.
+     */
+    fun claimCctp(activity: FragmentActivity, id: String) {
+        val p = cctpPending.firstOrNull { it.id == id } ?: return
+        val domain = com.example.wallet.chain.Cctp.domain(p.origin) ?: return
+        val dest = providers.firstOrNull { it.chain == p.dest } ?: return
+        val s = seed?.copyOf() ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            fun stop(text: String) { message = text; sending = false; s.fill(0) }
+            val att = runCatching { withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.wallet.chain.Cctp.fetchAttestation(domain, p.id) } }
+                .getOrElse { return@launch stop("Could not ask Circle: ${it.message}") }
+            if (att == null) {
+                return@launch stop("Circle has not signed this transfer yet. Fast usually takes about a minute, Standard 10 to 20 minutes. Try again shortly.")
+            }
+            if (!com.example.wallet.chain.Cctp.messageMatches(att.message, p.recipient, p.amountRaw)) {
+                return@launch stop("Circle's message does not match this transfer, so nothing was sent.")
+            }
+            val haveGas = runCatching { dest.getBalance(p.recipient).signum() > 0 }.getOrDefault(true)
+            if (!haveGas) {
+                return@launch stop("You need a little ${p.dest.symbol} on ${p.dest.label} to pay for the claim. Add some there, then tap Claim again.")
+            }
+            if (!repo.confirmIdentity(activity, "Claim USDC on ${p.dest.label}")) {
+                return@launch stop("Authentication cancelled. Nothing was sent.")
+            }
+            val r = runCatching { dest.cctpClaim(s, att.message, att.attestation) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                cctpStore.markClaimed(p.id, it)
+                reloadCctp()
+                message = "Claimed. Tx: $it. Your USDC shows on ${p.dest.label} once it confirms: tap Refresh."
+                refreshBalances()
+            }.onFailure {
+                message = "Claim failed: ${it.message}. If it says the message was already received, it was claimed before: tap Remove on the card."
+            }
+        }
+    }
 
     /** Re-checks the pending quote and shows what would be sent, without signing or sending anything. */
     fun dryRunBridge() {
@@ -662,7 +723,19 @@ class WalletViewModel(
             s.fill(0)
             sending = false
             r.onSuccess {
-                if (combo != null && baseline != null) {
+                if (q.payload is com.example.wallet.chain.CctpPlan) {
+                    // The USDC is burned; it still has to be claimed on the destination network. Remember it so it survives closing the app.
+                    cctpStore.add(
+                        com.example.wallet.chain.CctpPending(
+                            id = it.swapTxId, origin = q.chain, dest = q.destChain, amountRaw = q.amountInRaw,
+                            recipient = q.destAddress ?: "", fast = (q.payload as com.example.wallet.chain.CctpPlan).fast,
+                            createdAtSec = System.currentTimeMillis() / 1000
+                        )
+                    )
+                    reloadCctp()
+                    message = "Burn submitted. Tx: ${it.swapTxId}. Next step: on the home screen tap Claim on the new card " +
+                        "(${if ((q.payload as com.example.wallet.chain.CctpPlan).fast) "about a minute" else "10 to 20 minutes"}) and make sure you have a little ${q.destChain.symbol} on ${q.destChain.label}."
+                } else if (combo != null && baseline != null) {
                     val job = BridgeSwapJob(
                         id = UUID.randomUUID().toString(),
                         originChain = q.chain, destChain = q.destChain,
@@ -902,5 +975,5 @@ class WalletViewModel(
 class WalletViewModelFactory(private val c: AppContainer) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        WalletViewModel(c.repository, c::providersFor, c.settings, c.priceService, c.bridgeJobs, c.explorerKeys) as T
+        WalletViewModel(c.repository, c::providersFor, c.settings, c.priceService, c.bridgeJobs, c.explorerKeys, c.cctpStore) as T
 }

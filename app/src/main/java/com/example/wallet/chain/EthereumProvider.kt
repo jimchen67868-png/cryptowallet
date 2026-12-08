@@ -363,6 +363,90 @@ class EthereumProvider(
         return q
     }
 
+    // ---- Circle CCTP V2 (native USDC, burn here and claim there): the wallet builds the call itself, see [Cctp] ----
+
+    override fun cctpDestinations(): List<Chain> =
+        if (isTestnet || Cctp.domain(chain) == null) emptyList() else Cctp.chains.filter { it != chain }
+
+    override suspend fun quoteCctp(userAddress: String, dest: Chain, amount: BigDecimal, fast: Boolean): BridgeQuote =
+        withContext(Dispatchers.IO) {
+            val usdc = Cctp.usdc(chain) ?: throw UnsupportedOperationException("Circle CCTP is not available for ${chain.label}")
+            val srcDomain = Cctp.domain(chain)!!
+            val dstDomain = Cctp.domain(dest)
+            check(dstDomain != null && dest in cctpDestinations()) { "Circle CCTP does not reach ${dest.label} from ${chain.label}" }
+            val raw = rawAmount(amount, 6)
+            val terms = Cctp.terms(raw, fast, Cctp.fetchFees(srcDomain, dstDomain))
+            BridgeQuote(
+                chain = chain, destChain = dest, from = SwapAsset(usdc, "USDC", 6), amountInRaw = raw,
+                amountOutRaw = raw - terms.feeEstimateRaw, feeRaw = terms.feeEstimateRaw, decimals = 6, outSymbol = "USDC",
+                etaSeconds = if (fast) 20L else 900L, needsApproval = allowance(usdc, userAddress, Cctp.TOKEN_MESSENGER) < raw,
+                payload = CctpPlan(fast, terms.maxFeeRaw), destAddress = userAddress, outDecimals = 6, minOutRaw = raw - terms.maxFeeRaw,
+                note = "Circle's own USDC transfer (CCTP): the USDC is burned here and minted fresh on ${dest.label}. The wallet builds the call itself " +
+                    "to Circle's contract with your own address as the recipient. After it is sent you must CLAIM it on ${dest.label} (a second step on " +
+                    "the home screen), which needs a little ${dest.symbol} there for gas. ${if (fast) "Fast: about a minute." else "Standard: about 10 to 20 minutes, no fee."}"
+            )
+        }
+
+    private fun cctpTerms(quote: BridgeQuote, plan: CctpPlan, user: String): Triple<String, Int, Cctp.Terms> {
+        val usdc = Cctp.usdc(chain) ?: throw UnsupportedOperationException("Circle CCTP is not available for ${chain.label}")
+        check(quote.from.id.equals(usdc, ignoreCase = true)) { "Circle CCTP moves native USDC only." }
+        check((quote.destAddress ?: user).equals(user, ignoreCase = true)) { "CCTP sends to your own address, which is the same on every EVM network." }
+        val dstDomain = Cctp.domain(quote.destChain)?.takeIf { quote.destChain in cctpDestinations() }
+            ?: throw IllegalStateException("Circle CCTP does not reach ${quote.destChain.label} from ${chain.label}")
+        val terms = Cctp.terms(quote.amountInRaw, plan.fast, Cctp.fetchFees(Cctp.domain(chain)!!, dstDomain))
+        check(terms.maxFeeRaw <= plan.maxFeeRaw.multiply(BigInteger.valueOf(2))) { "The fee changed a lot since the quote. Please request a new quote." }
+        return Triple(usdc, dstDomain, terms)
+    }
+
+    private suspend fun executeCctp(seed: ByteArray, quote: BridgeQuote, plan: CctpPlan): SwapResult = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        val (usdc, dstDomain, terms) = cctpTerms(quote, plan, user)
+        val raw = quote.amountInRaw
+        val txManager = RawTransactionManager(web3, creds, chainId)
+        val approvals = ArrayList<String>()
+        // Approve exactly this amount to Circle's TokenMessenger (never unlimited).
+        val current = allowance(usdc, user, Cctp.TOKEN_MESSENGER)
+        if (current < raw) {
+            if (current.signum() > 0) approvals.add(sendApproval(txManager, user, usdc, Cctp.TOKEN_MESSENGER, BigInteger.ZERO))
+            approvals.add(sendApproval(txManager, user, usdc, Cctp.TOKEN_MESSENGER, raw))
+        }
+        val data = Cctp.encodeDepositForBurn(raw, dstDomain, user, usdc, terms.maxFeeRaw, plan.fast)
+        val gas = gasForCall(user, Cctp.TOKEN_MESSENGER, BigInteger.ZERO, data) // fails here, before sending, if Circle would refuse it (for example Fast allowance used up)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = txManager.sendTransaction(gasPrice, gas, Cctp.TOKEN_MESSENGER, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        SwapResult(approvals, res.transactionHash)
+    }
+
+    private fun dryRunCctp(userAddress: String, quote: BridgeQuote, plan: CctpPlan): String {
+        val (usdc, dstDomain, terms) = cctpTerms(quote, plan, userAddress)
+        val data = Cctp.encodeDepositForBurn(quote.amountInRaw, dstDomain, userAddress, usdc, terms.maxFeeRaw, plan.fast)
+        val approved = allowance(usdc, userAddress, Cctp.TOKEN_MESSENGER)
+        val sim = if (approved >= quote.amountInRaw) "Simulation (eth_estimateGas): would succeed, gas about ${gasForCall(userAddress, Cctp.TOKEN_MESSENGER, BigInteger.ZERO, data)}"
+        else "Simulation: skipped, because the approval of ${quote.amountIn.toPlainString()} USDC to Circle's TokenMessenger has not been sent yet."
+        return "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Circle CCTP V2 (${if (plan.fast) "Fast" else "Standard"}), ${chain.label} to ${quote.destChain.label}\n" +
+            "Call: depositForBurn on ${Cctp.TOKEN_MESSENGER} (Circle TokenMessengerV2, pinned)\n" +
+            "Burns: ${quote.amountIn.toPlainString()} USDC from your address\n" +
+            "Mints to: $userAddress on ${quote.destChain.label} (your own address; anyone may submit the claim, only you can receive it)\n" +
+            "Max fee you allow: ${java.math.BigDecimal(terms.maxFeeRaw).movePointLeft(6).toPlainString()} USDC (expected ${java.math.BigDecimal(terms.feeEstimateRaw).movePointLeft(6).toPlainString()})\n" +
+            "Approval needed: ${if (approved >= quote.amountInRaw) "no" else "yes, exactly this amount, to Circle's TokenMessenger"}\n" +
+            "After sending: claim on ${quote.destChain.label} from the home screen (needs a little ${quote.destChain.symbol} for gas).\n" +
+            sim
+    }
+
+    override suspend fun cctpClaim(seed: ByteArray, message: String, attestation: String): String = withContext(Dispatchers.IO) {
+        check(!isTestnet && Cctp.domain(chain) != null) { "Circle CCTP is not available for ${chain.label}" }
+        val creds = credentials(seed)
+        val data = Cctp.encodeReceiveMessage(message, attestation)
+        val gas = gasForCall(creds.address, Cctp.MESSAGE_TRANSMITTER, BigInteger.ZERO, data) // reverts if it was already claimed or is not valid
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Cctp.MESSAGE_TRANSMITTER, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     // ---- 0x cross-chain, Across routes only (ZeroXBridgeGuard): see its notes for exactly what is checked ----
 
     override fun zeroXStatus(): String? = when {
@@ -699,6 +783,7 @@ class EthereumProvider(
     }
 
     override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
+        (quote.payload as? CctpPlan)?.let { return@withContext dryRunCctp(userAddress, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext dryRunZeroXBridge(userAddress, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
         val plan = quote.payload as? ThorPlan ?: return@withContext "A dry run is not available for this route."
@@ -875,6 +960,7 @@ class EthereumProvider(
 
     override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
         (quote.payload as? ThorPlan)?.let { return@withContext executeThor(seed, quote, it) }
+        (quote.payload as? CctpPlan)?.let { return@withContext executeCctp(seed, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext executeZeroXBridge(seed, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@EthereumProvider, seed, quote)
         if (relayTestnet || ccipTestnet) {

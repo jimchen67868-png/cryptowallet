@@ -130,6 +130,16 @@ interface ChainProvider {
     /** Networks this provider can reach through the optional 0x route (Across routes only, fully checked; see [ZeroXBridgeGuard]). */
     fun zeroXDestinations(): List<Chain> = emptyList()
 
+    /** Networks this provider can reach with Circle's CCTP V2 (native USDC only; see [Cctp]). */
+    fun cctpDestinations(): List<Chain> = emptyList()
+
+    suspend fun quoteCctp(userAddress: String, dest: Chain, amount: BigDecimal, fast: Boolean): BridgeQuote =
+        throw UnsupportedOperationException("Circle CCTP is not available for ${chain.label}")
+
+    /** Claims the minted USDC on THIS network with Circle's signed message (the contract verifies the signature). Returns the transaction hash. */
+    suspend fun cctpClaim(seed: ByteArray, message: String, attestation: String): String =
+        throw UnsupportedOperationException("Circle CCTP is not available for ${chain.label}")
+
     /** Why the 0x route is missing on this network (shown on the bridge screen), or null if it is available or not meant for this network. */
     fun zeroXStatus(): String? = null
 

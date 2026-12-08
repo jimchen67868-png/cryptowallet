@@ -454,3 +454,19 @@ on the page (amount, address) is not kept, and a quote you were confirming is dr
 When 0x offers no Across route, the error message names what it did offer. Tapping **Copy** on that message copies the message plus 0x's raw reply (public data: your own address,
 token addresses, call data; no keys). Paste it where the route is to be examined. A route is only added after a real response has been decoded and its destination, recipient, amounts
 and any native-coin fee can be checked from the transaction, the same rule as for Across.
+
+## Circle CCTP V2 (native USDC between Ethereum, Base, Arbitrum and Polygon)
+On the bridge screen, when you send native USDC to one of those networks, two extra choices appear: **CCTP Fast** (about a minute, fee about 0.01%) and **CCTP Standard** (free, about 10 to 20
+minutes). This is Circle's own transfer: the USDC is burned on the source network and minted fresh on the destination. Unlike the aggregator routes, **the wallet builds the whole call itself**:
+`depositForBurn` on Circle's TokenMessengerV2 (`0x28b5...cf5d`, the same address on all four networks per Circle's address table), the recipient is your own address, `destinationCaller` is zero
+(anyone may submit the claim, but the USDC can only be minted to you), the amount is approved exactly (never unlimited), and `maxFee` is the fee from Circle's fee API plus 50% headroom, refused
+above 10 bps for Fast. No API key is needed (Circle's attestation service is public).
+
+It is a two-step transfer ("Claim required"): after the burn, a card on the home screen waits for Circle to sign it. Tap **Claim**: the app asks Circle for the message and attestation, checks that
+the message contains your address and the burned amount, asks for your fingerprint and calls `receiveMessage` on MessageTransmitterV2 on the destination network. The contract verifies Circle's signature
+itself, so a wrong answer from the attestation API cannot move funds. You need a little of the destination network's coin for that gas (ETH on Base, Arbitrum and Ethereum, POL on Polygon); the app tells
+you if you have none. The pending burn is stored on the phone (public data only), so closing the app does not lose it; **Remove** only hides a card (for example one you claimed elsewhere).
+
+Sources are Circle's documentation (CCTP EVM contract addresses, contract interfaces, fees, get-messages). Function selectors in the tests (`depositForBurn` `0x8e0250ee`, `receiveMessage` `0x57ecfd28`)
+were computed independently of web3j. **Not offered:** BNB Chain (not a CCTP V2 EVM domain in Circle's tables), other tokens (CCTP burns native USDC only), the Circle Forwarding Service (auto-claim,
+extra fee). **Untested live:** the on-chain calls, Circle's live API and the Fast allowance (if Fast is out of allowance the simulation fails before anything is sent; use Standard).

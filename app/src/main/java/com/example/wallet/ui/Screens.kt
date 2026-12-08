@@ -241,6 +241,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             )
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(vm.cctpPending, key = { it.id }) { p -> CctpCard(vm, activity, p) }
             items(vm.bridgeJobs, key = { it.id }) { job -> BridgeJobCard(vm, job) }
             items(vm.accounts) { acc ->
                 val bal = acc.balance
@@ -579,6 +580,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     var destIndex by remember { mutableStateOf(0) }
     var useNear by remember { mutableStateOf(false) }
     var useZeroX by remember { mutableStateOf(false) }
+    var cctpMode by remember { mutableStateOf(0) } // 0 = off, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard
     var thenIndex by remember { mutableStateOf(-1) }
     var amount by remember { mutableStateOf("") }
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
@@ -592,16 +594,16 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         Text("To network:")
         destinations.forEachIndexed { i, d ->
             if (i == destIndex) {
-                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             } else {
-                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             }
         }
         val selectedDest = destinations.getOrNull(destIndex)
         if (selectedDest != null && selectedDest in provider.nearDestinations()) {
             val onlyNear = selectedDest !in provider.bridgeDestinations()
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) useZeroX = false } }, enabled = !onlyNear)
+                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) { useZeroX = false; cctpMode = 0 } } }, enabled = !onlyNear)
                 Text(
                     (if (onlyNear) "Only available through NEAR Intents: " else "Use NEAR Intents instead: ") +
                         "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap, native coin only.",
@@ -619,9 +621,22 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
             }
             if (zeroXNote != null) Text(zeroXNote, style = MaterialTheme.typography.bodySmall)
         }
+        // Circle CCTP: native USDC only. The wallet builds the call itself; a second step (Claim) follows on the home screen.
+        if (selectedDest != null && from != null && !useNear && selectedDest in provider.cctpDestinations() &&
+            from.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)) {
+            for ((mode, label) in listOf(
+                1 to "Circle CCTP Fast: about a minute, fee about 0.01%. You claim on ${selectedDest.label} afterwards (needs a little ${selectedDest.symbol} there).",
+                2 to "Circle CCTP Standard: no fee, about 10 to 20 minutes. You claim on ${selectedDest.label} afterwards (needs a little ${selectedDest.symbol} there)."
+            )) {
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = cctpMode == mode, onCheckedChange = { cctpMode = if (it) mode else 0; if (it) useZeroX = false })
+                    Text(label, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         if (selectedDest != null && from != null && selectedDest in provider.zeroXDestinations() && !useNear) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(checked = useZeroX, onCheckedChange = { useZeroX = it })
+                androidx.compose.material3.Checkbox(checked = useZeroX, onCheckedChange = { useZeroX = it; if (it) cctpMode = 0 })
                 Text(
                     "Use 0x instead (routed over Across): the wallet checks every part of the transaction (contract, amount, your own " +
                         "address as recipient, no hidden message) and refuses other 0x providers. 0x keeps about 0.15%. Tokens only.",
@@ -665,7 +680,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         }
         if (vm.sending) CircularProgressIndicator()
         Button(
-            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX) } },
+            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX, cctpMode) } },
             enabled = !vm.sending && amount.isNotBlank() && destinations.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Get quote") }
@@ -896,6 +911,30 @@ private fun QrCode(text: String, size: Dp) {
 }
 
 private fun shorten(a: String) = if (a.length > 18) a.take(9) + "…" + a.takeLast(7) else a
+
+/** A Circle CCTP burn waiting to be claimed on the destination network. */
+@Composable
+private fun CctpCard(vm: WalletViewModel, activity: FragmentActivity, p: com.example.wallet.chain.CctpPending) {
+    val uri = LocalUriHandler.current
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Claim ${java.math.BigDecimal(p.amountRaw).movePointLeft(6).toPlainString()} USDC: ${p.origin.label} → ${p.dest.label}",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                "The USDC was burned on ${p.origin.label}. Tap Claim once Circle has signed it (${if (p.fast) "about a minute" else "10 to 20 minutes"}). " +
+                    "You need a little ${p.dest.symbol} on ${p.dest.label} for gas.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(onClick = { vm.claimCctp(activity, p.id) }, enabled = !vm.sending) { Text("Claim") }
+                TextButton(onClick = { uri.openUri(vm.explorerUrl(p.origin, p.id)) }) { Text("View burn") }
+                TextButton(onClick = { vm.dismissCctp(p.id) }) { Text("Remove") }
+            }
+        }
+    }
+}
 
 @Composable
 private fun BridgeJobCard(vm: WalletViewModel, job: BridgeSwapJob) {

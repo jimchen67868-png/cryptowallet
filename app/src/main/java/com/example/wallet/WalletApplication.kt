@@ -47,6 +47,9 @@ class AppContainer(context: Context) {
     /** Optional API keys the user types in (encrypted on the device, never in the repo or the APK). */
     val explorerKeys = ExplorerKeyStore(context)
 
+    /** Circle CCTP burns waiting to be claimed (public data only). */
+    val cctpStore: com.example.wallet.data.CctpStore = com.example.wallet.data.PrefsCctpStore(context)
+
     /** 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy). */
     private val zeroXClient: com.example.wallet.chain.ZeroXProxyClient = com.example.wallet.chain.ZeroXProxyClient()
 
