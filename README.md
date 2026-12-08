@@ -470,3 +470,23 @@ you if you have none. The pending burn is stored on the phone (public data only)
 Sources are Circle's documentation (CCTP EVM contract addresses, contract interfaces, fees, get-messages). Function selectors in the tests (`depositForBurn` `0x8e0250ee`, `receiveMessage` `0x57ecfd28`)
 were computed independently of web3j. **Not offered:** BNB Chain (not a CCTP V2 EVM domain in Circle's tables), other tokens (CCTP burns native USDC only), the Circle Forwarding Service (auto-claim,
 extra fee). **Untested live:** the on-chain calls, Circle's live API and the Fast allowance (if Fast is out of allowance the simulation fails before anything is sent; use Standard).
+
+## SwapKit proxy (capture step; the app does not use it yet)
+`proxy/swapkit-worker.js` is a sixth Worker, for SwapKit (`https://api.swapkit.dev`, key in an `x-api-key` header, free key from SwapKit's partner dashboard). It accepts only
+`POST /v3/quote` and `POST /v3/swap`, checks every field of the JSON body and forwards a rebuilt copy, adds the key itself, scrubs it from replies, and needs `X-App-Token`.
+**Refused, never dropped:** `affiliateFee`, `quoteType`/`buyAmount` (exact-output), privacy mode, sweep, `cfBoost`, `gasCheck`, multi-address sources, any refund address that is not the
+sender, and on `/v3/swap` the bypass flags (`disableSecurityChecks`, `allowSmartContract*`, `overrideSlippage`, `slippageSetting: OVERRIDE`). Slippage is capped at 3%.
+Secrets: `SWAPKIT_API_KEY` and `APP_TOKEN` (a token of its own). Tests: `node --test swapkit-worker.test.mjs`.
+
+SwapKit aggregates THORChain, Maya, Chainflip, NEAR Intents, Mayan and others. Whether a route can be signed safely depends on its transaction: a memo transfer to a THORChain or Maya vault
+can be checked (the wallet already verifies THORChain vaults on two sources), a Chainflip or NEAR deposit address and a Mayan contract call cannot be verified from the transaction alone.
+That is decided only from real responses, which is what the capture below is for. Deploy like the 0x Worker (name it e.g. `wallet-swapkit-proxy`), then capture a quote and a swap (nothing is signed or sent;
+`disableBuildTx` and `disableBalanceCheck` mean no funds are needed):
+```
+export KPROXY=https://wallet-swapkit-proxy.YOURNAME.workers.dev
+export KTOKEN=the_token_you_made
+ME=0xYOUR_ADDRESS
+curl -s -X POST -H "X-App-Token: $KTOKEN" -H "Content-Type: application/json" "$KPROXY/v3/quote" -d '{"sellAsset":"BASE.USDC-0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","buyAsset":"ARB.USDC-0xaf88d065e77c8cC2239327C5EDb3A432268e5831","sellAmount":"10","sourceAddress":"'$ME'","destinationAddress":"'$ME'","slippage":1}' | tee swapkit-quote.json | jq .
+ROUTE=$(jq -r '.routes[0].routeId' swapkit-quote.json)
+curl -s -X POST -H "X-App-Token: $KTOKEN" -H "Content-Type: application/json" "$KPROXY/v3/swap" -d '{"routeId":"'$ROUTE'","sourceAddress":"'$ME'","destinationAddress":"'$ME'","disableBalanceCheck":true,"includeAttestation":true}' | tee swapkit-swap.json | jq .
+```
