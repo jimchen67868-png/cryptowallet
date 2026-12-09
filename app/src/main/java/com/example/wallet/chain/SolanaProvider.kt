@@ -23,9 +23,7 @@ class SolanaProvider(
     private val knownMints: Map<String, String> = DEFAULT_KNOWN_MINTS,
     private val explorerSuffix: String = "?cluster=devnet",
     /** Jupiter swap API base URL (keyless "lite" tier). Change it if Jupiter moves or requires a key. */
-    private val jupiterBaseUrl: String = "https://lite-api.jup.ag/swap/v1",
-    /** Optional NEAR Intents route (mainnet only): SOL to BTC, LTC and the other networks. Single-operator, capped; see [NearIntentsRoute]. */
-    private val near: NearIntentsRoute? = null
+    private val jupiterBaseUrl: String = "https://lite-api.jup.ag/swap/v1"
 ) : ChainProvider {
 
     override val chain = Chain.SOL
@@ -544,24 +542,6 @@ class SolanaProvider(
         val tx = SolanaTx.serialize(SolanaTx.sign(sk, pk, message), message)
         val b64 = Base64.getEncoder().encodeToString(tx)
         return rpc("sendTransaction", """["$b64",{"encoding":"base64"}]""").getString("result")
-    }
-
-    // ---- NEAR Intents (mainnet): SOL itself as a plain transfer to the one-time deposit address ----
-
-    override val supportsBridge: Boolean get() = near != null && !isTestnet
-
-    override fun nearDestinations(): List<Chain> = if (isTestnet) emptyList() else near?.destinationsFrom(chain).orEmpty()
-
-    override suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
-        (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).quote(this, userAddress, from, dest, destAddress, amount)
-
-    override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String =
-        if (quote.payload is NearPlan) (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this, userAddress, quote)
-        else "A dry run is not available for this route."
-
-    override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
-        if (quote.payload !is NearPlan) throw UnsupportedOperationException("Bridging is not supported on ${chain.label}")
-        (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@SolanaProvider, seed, quote)
     }
 
     companion object {

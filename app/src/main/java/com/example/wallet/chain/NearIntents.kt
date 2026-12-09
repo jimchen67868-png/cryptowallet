@@ -59,27 +59,6 @@ object NearAssets {
     }
 }
 
-/**
- * Native USDC on the networks where the wallet knows its contract (see [Cctp.usdc]). 1Click names such a token
- * "nep141:<chain>-<contract, lower case>.omft.near" (captured 2026-12-09 for Base and Arbitrum USDC). The id is built from the pinned contract
- * and must then appear in 1Click's own token list with the same decimals, otherwise the route is refused. The Ethereum and Polygon
- * prefixes follow the same pattern but were NOT captured: if wrong, the lookup fails and nothing is sent.
- */
-object NearTokens {
-    private val prefix = mapOf(Chain.ETH to "eth", Chain.BASE to "base", Chain.ARB to "arb", Chain.POL to "pol")
-
-    fun find(tokens: JSONArray, chain: Chain, contract: String, decimals: Int): NearAssets.Token? {
-        val p = prefix[chain] ?: return null
-        val id = "nep141:$p-${contract.lowercase()}.omft.near"
-        for (i in 0 until tokens.length()) {
-            val o = tokens.optJSONObject(i) ?: continue
-            if (o.optString("assetId", "") != id || !o.has("decimals") || o.optInt("decimals", -1) != decimals) continue
-            return NearAssets.Token(id, decimals, o.optString("symbol", "USDC"), o.optString("blockchain", ""))
-        }
-        return null
-    }
-}
-
 /** What the wallet asked for, to be compared with what the service echoes back. */
 class NearExpect(val originAsset: String, val destAsset: String, val amount: BigInteger, val recipient: String, val refundTo: String)
 
@@ -184,9 +163,7 @@ class NearPlan(
     val originAsset: String, val destAsset: String, val destSymbol: String,
     val amountIn: BigInteger, val amountOut: BigInteger, val minAmountOut: BigInteger, val destDecimals: Int,
     val recipient: String, val refundTo: String, val quotedAtSec: Long, val etaSeconds: Long,
-    val amountInUsd: Double?, val amountOutUsd: Double?,
-    /** Set when an ERC-20 (native USDC) is sent instead of the native coin: contract, symbol, decimals. */
-    val srcToken: String? = null, val srcSymbol: String? = null, val srcDecimals: Int? = null
+    val amountInUsd: Double?, val amountOutUsd: Double?
 )
 
 class NearIntentsRoute(
@@ -221,30 +198,15 @@ class NearIntentsRoute(
     }
 
     /** Preview quote (no deposit address yet) checked against everything that can be checked. Blocking: network. */
-    fun plan(
-        from: Chain, dest: Chain, userAddress: String, destAddress: String, amountRaw: BigInteger, isValid: (String) -> Boolean,
-        fromToken: SwapAsset? = null
-    ): NearPlan {
+    fun plan(from: Chain, dest: Chain, userAddress: String, destAddress: String, amountRaw: BigInteger, isValid: (String) -> Boolean): NearPlan {
         require(dest in destinationsFrom(from)) { "${from.label} can't be swapped to ${dest.label} through NEAR Intents" }
         val list = tokenList()
-        val o: NearAssets.Token
-        val d: NearAssets.Token
-        if (fromToken == null) {
-            o = NearAssets.find(list, from) ?: throw IllegalStateException("NEAR Intents does not list ${from.symbol} on ${from.label}")
-            d = NearAssets.find(list, dest) ?: throw IllegalStateException("NEAR Intents does not list ${dest.symbol} on ${dest.label}")
-        } else {
-            val sc = Cctp.usdc(from)
-            val dc = Cctp.usdc(dest)
-            require(sc != null && fromToken.id.equals(sc, ignoreCase = true)) { "Only native USDC can be sent as a token through NEAR Intents" }
-            require(dc != null) { "${dest.label} has no native USDC to receive through NEAR Intents" }
-            o = NearTokens.find(list, from, sc, fromToken.decimals) ?: throw IllegalStateException("NEAR Intents does not list USDC on ${from.label}")
-            d = NearTokens.find(list, dest, dc, 6) ?: throw IllegalStateException("NEAR Intents does not list USDC on ${dest.label}")
-        }
+        val o = NearAssets.find(list, from) ?: throw IllegalStateException("NEAR Intents does not list ${from.symbol} on ${from.label}")
+        val d = NearAssets.find(list, dest) ?: throw IllegalStateException("NEAR Intents does not list ${dest.symbol} on ${dest.label}")
         val e = NearExpect(o.assetId, d.assetId, amountRaw, destAddress, userAddress)
         val q = call(true, e)
         NearGuard.validate(q, e, wet = false, validDeposit = isValid, userAddress = userAddress, nowSec = clockSec())?.let { throw IllegalStateException(it) }
-        return NearPlan(from, dest, o.assetId, d.assetId, d.symbol, amountRaw, q.amountOut, q.minAmountOut, d.decimals, destAddress, userAddress, clockSec(), q.timeEstimateSec, q.amountInUsd, q.amountOutUsd,
-            fromToken?.id, fromToken?.symbol, fromToken?.decimals)
+        return NearPlan(from, dest, o.assetId, d.assetId, d.symbol, amountRaw, q.amountOut, q.minAmountOut, d.decimals, destAddress, userAddress, clockSec(), q.timeEstimateSec, q.amountInUsd, q.amountOutUsd)
     }
 
     /** The live quote: returns the validated deposit address. Throws if anything about it is off or the payout got clearly worse. */
@@ -256,9 +218,6 @@ class NearIntentsRoute(
         // the payout must not be clearly worse than what the user was shown
         if (q.amountOut.multiply(BigInteger.valueOf(1000)) < plan.amountOut.multiply(BigInteger.valueOf(985))) {
             throw IllegalStateException("The price moved against you since the quote. Nothing was sent. Get a new quote.")
-        }
-        if (plan.srcToken != null && ThorGuard.sameAddress(q.depositAddress!!, plan.srcToken)) {
-            throw IllegalStateException("The deposit address is the token's own contract, which would lose the funds")
         }
         return q.depositAddress!!
     }
@@ -274,27 +233,20 @@ class NearIntentsRoute(
 
     suspend fun quote(p: ChainProvider, userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         withContext(Dispatchers.IO) {
-            val isToken = from.id != null
-            require(!isToken || Cctp.usdc(p.chain)?.equals(from.id, ignoreCase = true) == true) {
-                "Only ${p.chain.symbol} itself, or native USDC, can be sent through NEAR Intents (not other tokens)"
-            }
-            val dec = if (isToken) from.decimals else p.nativeDecimals
+            require(from.id == null) { "Only ${p.chain.symbol} itself can be sent through NEAR Intents (not tokens)" }
             val raw = try {
-                amount.movePointRight(dec).toBigIntegerExact()
+                amount.movePointRight(p.nativeDecimals).toBigIntegerExact()
             } catch (e: ArithmeticException) {
-                throw IllegalArgumentException("At most $dec decimal places are allowed")
+                throw IllegalArgumentException("At most ${p.nativeDecimals} decimal places are allowed")
             }
             require(raw.signum() > 0) { "Invalid amount" }
-            val plan = plan(p.chain, dest, userAddress, destAddress, raw, p::isValidAddress, if (isToken) from else null)
+            val plan = plan(p.chain, dest, userAddress, destAddress, raw, p::isValidAddress)
             // fee estimate: a plain transfer of the same size to an address of the same kind (the deposit address isn't known yet)
-            val networkFee = runCatching {
-                if (isToken) p.estimateTokenFee(userAddress, TokenBalance(from.id!!, from.symbol, BigDecimal.ZERO, from.decimals), userAddress, amount)
-                else p.estimateFee(userAddress, userAddress, amount)
-            }.getOrNull() ?: BigDecimal.ZERO
-            toBridgeQuote(plan, if (isToken) from else SwapAsset(null, p.chain.symbol, p.nativeDecimals), dec, networkFee, p.nativeDecimals)
+            val networkFee = runCatching { p.estimateFee(userAddress, userAddress, amount) }.getOrNull() ?: BigDecimal.ZERO
+            toBridgeQuote(plan, SwapAsset(null, p.chain.symbol, p.nativeDecimals), p.nativeDecimals, networkFee)
         }
 
-    fun toBridgeQuote(plan: NearPlan, from: SwapAsset, srcDecimals: Int, networkFee: BigDecimal, nativeDecimals: Int = srcDecimals): BridgeQuote {
+    fun toBridgeQuote(plan: NearPlan, from: SwapAsset, srcDecimals: Int, networkFee: BigDecimal): BridgeQuote {
         // the service's own dollar figures give the cost in units of the coin being sent
         val inUsd = plan.amountInUsd
         val outUsd = plan.amountOutUsd
@@ -305,10 +257,10 @@ class NearIntentsRoute(
             chain = plan.from, destChain = plan.dest, from = from,
             amountInRaw = plan.amountIn, amountOutRaw = plan.amountOut, feeRaw = feeRaw, decimals = srcDecimals,
             outSymbol = plan.destSymbol, etaSeconds = plan.etaSeconds, needsApproval = false,
-            networkFeeRaw = networkFee.movePointRight(nativeDecimals).toBigInteger(), networkFeeSymbol = plan.from.symbol, networkFeeDecimals = nativeDecimals,
+            networkFeeRaw = networkFee.movePointRight(srcDecimals).toBigInteger(), networkFeeSymbol = plan.from.symbol, networkFeeDecimals = srcDecimals,
             payload = plan, destAddress = plan.recipient, outDecimals = plan.destDecimals, minOutRaw = plan.minAmountOut,
             note = "Cheaper route through NEAR Intents, a third-party service. UNLIKE the THORChain route this trusts ONE service: it gives " +
-                "you a one-time deposit address, your ${plan.srcSymbol ?: plan.from.symbol} is sent there as a plain transfer, and it pays out ${plan.dest.symbol} " +
+                "you a one-time deposit address, your ${plan.from.symbol} is sent there as a plain transfer, and it pays out ${plan.dest.symbol} " +
                 "to YOUR address (it refunds to your address if the swap fails). The wallet checks that the quote names your addresses and amount, " +
                 "but cannot verify the deposit address independently. Capped at \$${NearGuard.MAX_USD.toInt()} per swap. The service's 0.2% fee is included in the price; " +
                 "this wallet adds none. Usually a few minutes. This cannot be undone."
@@ -319,11 +271,7 @@ class NearIntentsRoute(
         val plan = quote.payload as? NearPlan ?: throw IllegalStateException("Not a NEAR Intents quote")
         check(plan.from == p.chain && quote.chain == p.chain) { "Quote is for another network" }
         val deposit = prepareDeposit(plan, p::isValidAddress)
-        val txid = if (plan.srcToken != null) {
-            val dec = plan.srcDecimals ?: 6
-            // the wallet builds the transfer(deposit, amount) call itself; its calldata is therefore exactly what was checked
-            p.sendToken(seed, TokenBalance(plan.srcToken, plan.srcSymbol ?: "USDC", BigDecimal.ZERO, dec), deposit, BigDecimal(plan.amountIn).movePointLeft(dec))
-        } else p.send(seed, deposit, BigDecimal(plan.amountIn).movePointLeft(p.nativeDecimals))
+        val txid = p.send(seed, deposit, BigDecimal(plan.amountIn).movePointLeft(p.nativeDecimals))
         submitDeposit(deposit, txid)
         SwapResult(emptyList(), txid)
     }
@@ -332,17 +280,14 @@ class NearIntentsRoute(
         val old = quote.payload as? NearPlan ?: throw IllegalStateException("Not a NEAR Intents quote")
         check(old.from == p.chain && quote.chain == p.chain) { "Quote is for another network" }
         // a fresh preview, checked again: nothing is signed, no deposit address is requested
-        val tokenFrom = old.srcToken?.let { SwapAsset(it, old.srcSymbol ?: "USDC", old.srcDecimals ?: 6) }
-        val plan = plan(p.chain, old.dest, userAddress, old.recipient, old.amountIn, p::isValidAddress, tokenFrom)
-        val srcDec = plan.srcDecimals ?: p.nativeDecimals
-        val srcSym = plan.srcSymbol ?: p.chain.symbol
+        val plan = plan(p.chain, old.dest, userAddress, old.recipient, old.amountIn, p::isValidAddress)
         fun amt(v: BigInteger, dec: Int) = BigDecimal(v).movePointLeft(dec).stripTrailingZeros().toPlainString()
         "NEAR INTENTS DRY RUN, nothing was signed or sent and no deposit address was requested.\n\n" +
             "Checks passed just now:\n" +
             "- the quote echoes exactly your amount, assets, receiving address and refund address\n" +
             "- the minimum output is within 5% of the quoted output; the amount is above the route's minimum\n" +
             "- capped at \$${NearGuard.MAX_USD.toInt()} per swap\n\n" +
-            "Send: ${amt(plan.amountIn, srcDec)} $srcSym as a plain ${if (plan.srcToken != null) "token transfer (the wallet builds the call itself)" else "transfer"} to a one-time deposit address\n" +
+            "Send: ${amt(plan.amountIn, p.nativeDecimals)} ${p.chain.symbol} as a plain transfer to a one-time deposit address\n" +
             "Your ${plan.dest.label} address: ${plan.recipient}\n" +
             "Refund address (if it fails): ${plan.refundTo}\n" +
             "Expected output: ${amt(plan.amountOut, plan.destDecimals)} ${plan.destSymbol}\n" +

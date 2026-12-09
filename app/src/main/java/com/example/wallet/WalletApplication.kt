@@ -144,8 +144,7 @@ class AppContainer(context: Context) {
             BitcoinProvider.litecoin(),
             SolanaProvider(
                 rpcUrl = "https://api.mainnet-beta.solana.com",
-                explorerSuffix = "",
-                near = com.example.wallet.chain.NearIntentsRoute()
+                explorerSuffix = ""
             ),
             TronProvider.mainnet(),
             evm(Chain.BASE, "https://base-rpc.publicnode.com", 8453L, mainnetTokens, false,
