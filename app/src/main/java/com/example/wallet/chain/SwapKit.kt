@@ -11,7 +11,7 @@ import java.time.Instant
 
 /**
  * OPTIONAL SwapKit route, deliberately narrow. SwapKit aggregates several providers; this wallet accepts ONLY a route whose single
- * provider is NEAR Intents (1Click) and only for native USDC between Base and Arbitrum, because that is the one swap reply that was
+ * provider is NEAR Intents (1Click) and only for native USDC between Ethereum, Base, Arbitrum and Polygon, because those are the replies that were
  * actually captured (2026-12-09). Everything else SwapKit offers (FLASHNET, Chainflip, Mayan ...) is a deposit address or contract
  * call whose destination and output cannot be read from the transaction, so it is never signed.
  *
@@ -57,20 +57,35 @@ class SwapKitProxyClient(
 }
 
 /**
- * Native USDC on the two networks whose SwapKit and 1Click asset names were captured. The contracts are pinned here in the exact
- * (checksummed) spelling of the captured reply, because SwapKit's asset names may be case-sensitive; [Cctp.usdc] holds lower case.
+ * Native USDC on the four networks whose SwapKit and 1Click asset names were captured (2026-12-09): Base and Arbitrum in the USDC
+ * swap reply, Ethereum, Polygon and BNB Chain in later replies with the signed NEAR quote. The contracts are pinned here in the exact
+ * (checksummed) spelling used in those requests, because SwapKit's asset names may be case-sensitive; [Cctp.usdc] holds lower case.
+ * The 1Click ids are copied as captured, NOT built from a pattern: Polygon's ends in ".omdep.near", the others in ".omft.near".
  */
 object SwapKitAssets {
-    private val prefix = mapOf(Chain.BASE to "BASE", Chain.ARB to "ARB")
-    private val nep = mapOf(Chain.BASE to "base", Chain.ARB to "arb")
+    private val prefix = mapOf(Chain.ETH to "ETH", Chain.BASE to "BASE", Chain.ARB to "ARB", Chain.POL to "POL", Chain.BNB to "BSC")
     private val contract = mapOf(
+        Chain.ETH to "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
         Chain.BASE to "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-        Chain.ARB to "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+        Chain.ARB to "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        Chain.POL to "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        // Binance-Peg USD Coin: a Binance-bridged token, NOT Circle's native USDC; 18 decimals. Same address as EvmTokens.BNB.
+        Chain.BNB to "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+    )
+    private val nep = mapOf(
+        Chain.ETH to "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near",
+        Chain.BASE to "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+        Chain.ARB to "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near",
+        Chain.POL to "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near",
+        Chain.BNB to "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near"
     )
     val chains: List<Chain> get() = prefix.keys.toList()
     fun usdc(chain: Chain): String? = contract[chain]
+    /** BNB Chain's USDC has 18 decimals (captured: 10 USDC = "10000000000000000000"); the others have 6. */
+    fun decimals(chain: Chain): Int = if (chain == Chain.BNB) 18 else 6
+    fun involvesBridgedToken(a: Chain, b: Chain): Boolean = a == Chain.BNB || b == Chain.BNB
     fun asset(chain: Chain): String? = usdc(chain)?.let { "${prefix[chain]}.USDC-$it" }
-    fun nepId(chain: Chain): String? = usdc(chain)?.let { "nep141:${nep[chain]}-${it.lowercase()}.omft.near" }
+    fun nepId(chain: Chain): String? = nep[chain]
 }
 
 class SwapKitPlan(
@@ -83,12 +98,11 @@ object SwapKitGuard {
     const val TRANSFER = "0xa9059cbb"
     /** SwapKit's own fee was 1 bps in the capture; anything above this is refused. */
     const val MAX_FEE_BPS = 10
-    const val DECIMALS = 6
 
     class Route(val routeId: String, val amountOut: BigInteger, val minOut: BigInteger, val etaSec: Long)
 
     private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
-    private fun amt(s: String): BigInteger? = runCatching { BigDecimal(s).movePointRight(DECIMALS).toBigIntegerExact() }.getOrNull()
+    private fun amt(s: String, dec: Int): BigInteger? = runCatching { BigDecimal(s).movePointRight(dec).toBigIntegerExact() }.getOrNull()
     private fun same(a: String, b: String) = a.isNotEmpty() && a.equals(b, ignoreCase = true)
 
     private fun onlyNear(j: JSONObject): Boolean {
@@ -103,9 +117,9 @@ object SwapKitGuard {
         if (legs.length() != 1 || legs.optJSONObject(0)?.optString("provider") != "NEAR") return null
         if (!same(r.str("sellAsset"), SwapKitAssets.asset(from) ?: return null)) return null
         if (!same(r.str("buyAsset"), SwapKitAssets.asset(dest) ?: return null)) return null
-        if (amt(r.str("sellAmount")) != amountIn) return null
-        val out = amt(r.str("expectedBuyAmount")) ?: return null
-        val min = amt(r.str("expectedBuyAmountMaxSlippage")) ?: return null
+        if (amt(r.str("sellAmount"), SwapKitAssets.decimals(from)) != amountIn) return null
+        val out = amt(r.str("expectedBuyAmount"), SwapKitAssets.decimals(dest)) ?: return null
+        val min = amt(r.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest)) ?: return null
         if (out.signum() <= 0 || min.signum() <= 0 || min > out) return null
         if (min.multiply(BigInteger.valueOf(100)) < out.multiply(BigInteger.valueOf(95))) return null
         if (r.str("txHint") != "simpleTransfer") return null
@@ -119,15 +133,17 @@ object SwapKitGuard {
     fun checkSwap(j: JSONObject, p: SwapKitPlan, user: String, nowSec: Long, validDeposit: (String) -> Boolean): String? {
         val contract = SwapKitAssets.usdc(p.from) ?: return "This pair is not supported"
         val raw = p.amountIn.toString()
+        val df = SwapKitAssets.decimals(p.from)
+        val dt = SwapKitAssets.decimals(p.dest)
         if (j.str("routeId") != p.routeId) return "SwapKit answered for a different route"
         if (j.str("txType") != "EVM") return "SwapKit's transaction is not a plain EVM transaction"
         if (!onlyNear(j)) return "SwapKit's route is not a NEAR-only route"
         if (!same(j.str("sellAsset"), SwapKitAssets.asset(p.from)!!) || !same(j.str("buyAsset"), SwapKitAssets.asset(p.dest)!!)) return "SwapKit's reply is for different assets than you asked for"
-        if (amt(j.str("sellAmount")) != p.amountIn) return "SwapKit's reply is for a different amount than you asked for"
+        if (amt(j.str("sellAmount"), df) != p.amountIn) return "SwapKit's reply is for a different amount than you asked for"
         if (!same(j.str("sourceAddress"), user)) return "SwapKit's reply names a different sender than your address"
         if (!same(j.str("destinationAddress"), p.recipient)) return "SwapKit's reply would pay a different address than yours"
-        val out = amt(j.str("expectedBuyAmount")) ?: return "SwapKit's reply has no usable output amount"
-        val min = amt(j.str("expectedBuyAmountMaxSlippage")) ?: return "SwapKit's reply has no usable minimum"
+        val out = amt(j.str("expectedBuyAmount"), dt) ?: return "SwapKit's reply has no usable output amount"
+        val min = amt(j.str("expectedBuyAmountMaxSlippage"), dt) ?: return "SwapKit's reply has no usable minimum"
         if (out.signum() <= 0 || min.signum() <= 0 || min > out) return "SwapKit's quoted output is inconsistent"
         if (min.multiply(BigInteger.valueOf(100)) < out.multiply(BigInteger.valueOf(95))) return "SwapKit's minimum is too far below its quoted output"
         if (out.multiply(BigInteger.valueOf(1000)) < p.amountOut.multiply(BigInteger.valueOf(985))) return "The price moved against you since the quote. Nothing was sent. Get a new quote."
@@ -190,7 +206,7 @@ class SwapKitRoute(
         require(dest in destinationsFrom(from)) { "${from.label} can't be swapped to ${dest.label} through SwapKit" }
         val body = JSONObject()
             .put("sellAsset", SwapKitAssets.asset(from)).put("buyAsset", SwapKitAssets.asset(dest))
-            .put("sellAmount", BigDecimal(amountIn).movePointLeft(SwapKitGuard.DECIMALS).stripTrailingZeros().toPlainString())
+            .put("sellAmount", BigDecimal(amountIn).movePointLeft(SwapKitAssets.decimals(from)).stripTrailingZeros().toPlainString())
             .put("sourceAddress", user).put("destinationAddress", destAddress).put("slippage", 1)
         val resp = try { client.post("/v3/quote", body) } catch (e: IOException) { throw IllegalStateException(e.message ?: "SwapKit did not answer") }
         val routes = resp.optJSONArray("routes")
@@ -207,7 +223,9 @@ class SwapKitRoute(
     /** Asks for the live route and returns the checked deposit address. Builds and sends nothing. */
     fun prepareDeposit(plan: SwapKitPlan, isValid: (String) -> Boolean): String {
         check(clockSec() - plan.quotedAtSec < 600) { "The quote is too old. Get a new one." }
+        // includeAttestation is what makes the reply carry NEAR's signed quote (captured 2026-12-09); without it the guard has nothing to check and refuses
         val body = JSONObject().put("routeId", plan.routeId).put("sourceAddress", plan.refundTo).put("destinationAddress", plan.recipient)
+            .put("disableBalanceCheck", true).put("includeAttestation", true)
         val resp = try { client.post("/v3/swap", body) } catch (e: IOException) { throw IllegalStateException(e.message ?: "SwapKit did not answer") }
         SwapKitGuard.checkSwap(resp, plan, plan.refundTo, clockSec(), isValid)?.let { throw IllegalStateException(it) }
         return resp.optString("targetAddress")
@@ -215,24 +233,34 @@ class SwapKitRoute(
 
     suspend fun quote(p: ChainProvider, userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         withContext(Dispatchers.IO) {
-            require(from.id != null && Cctp.usdc(p.chain)?.equals(from.id, ignoreCase = true) == true) { "Only native USDC can be sent through SwapKit" }
-            val raw = try { amount.movePointRight(SwapKitGuard.DECIMALS).toBigIntegerExact() } catch (e: ArithmeticException) { throw IllegalArgumentException("At most 6 decimal places are allowed") }
+            require(from.id != null && SwapKitAssets.usdc(p.chain)?.equals(from.id, ignoreCase = true) == true) { "Only the USDC on this list can be sent through SwapKit" }
+            val dec = SwapKitAssets.decimals(p.chain)
+            val raw = try { amount.movePointRight(dec).toBigIntegerExact() } catch (e: ArithmeticException) { throw IllegalArgumentException("At most $dec decimal places are allowed") }
             require(raw.signum() > 0) { "Invalid amount" }
             val plan = plan(p.chain, dest, userAddress, destAddress, raw)
             val fee = runCatching { p.estimateTokenFee(userAddress, TokenBalance(from.id, from.symbol, BigDecimal.ZERO, from.decimals), userAddress, amount) }.getOrNull() ?: BigDecimal.ZERO
-            toBridgeQuote(plan, SwapAsset(from.id, "USDC", 6), fee)
+            toBridgeQuote(plan, SwapAsset(from.id, "USDC", dec), fee)
         }
 
-    fun toBridgeQuote(plan: SwapKitPlan, from: SwapAsset, networkFee: BigDecimal): BridgeQuote = BridgeQuote(
-        chain = plan.from, destChain = plan.dest, from = from, amountInRaw = plan.amountIn, amountOutRaw = plan.amountOut,
-        feeRaw = plan.amountIn.subtract(plan.amountOut).max(BigInteger.ZERO), decimals = 6, outSymbol = "USDC", etaSeconds = plan.etaSec,
-        needsApproval = false, networkFeeRaw = networkFee.movePointRight(18).toBigInteger(), networkFeeSymbol = plan.from.symbol, networkFeeDecimals = 18,
-        payload = plan, destAddress = plan.recipient, outDecimals = 6, minOutRaw = plan.minOut,
-        note = "Third-party route through SwapKit, which here means NEAR Intents: UNLIKE the other routes this trusts ONE service for the deposit address. " +
-            "Your USDC is sent to a one-time deposit address and the service pays out USDC to YOUR address (it refunds to your address if the swap fails). " +
-            "The wallet builds the transfer itself and checks that SwapKit's reply names your addresses, the USDC contract and your amount, but it cannot " +
-            "verify the deposit address independently. Capped at \$${SwapKitGuard.MAX_USD.toInt()} per swap. Base and Arbitrum USDC only. This cannot be undone."
-    )
+    fun toBridgeQuote(plan: SwapKitPlan, from: SwapAsset, networkFee: BigDecimal): BridgeQuote {
+        val df = SwapKitAssets.decimals(plan.from)
+        val dt = SwapKitAssets.decimals(plan.dest)
+        // the fee is shown in the sent token's units, so the payout (which may have other decimals) is rescaled for the subtraction
+        val outInSentUnits = BigDecimal(plan.amountOut).movePointLeft(dt).movePointRight(df).toBigInteger()
+        val bridged = if (SwapKitAssets.involvesBridgedToken(plan.from, plan.dest))
+            "BNB Chain's USDC is a Binance-bridged token (Binance-Peg), not Circle's native USDC: this route also relies on Binance's peg. " else ""
+        return BridgeQuote(
+            chain = plan.from, destChain = plan.dest, from = from, amountInRaw = plan.amountIn, amountOutRaw = plan.amountOut,
+            feeRaw = plan.amountIn.subtract(outInSentUnits).max(BigInteger.ZERO), decimals = df, outSymbol = "USDC", etaSeconds = plan.etaSec,
+            needsApproval = false, networkFeeRaw = networkFee.movePointRight(18).toBigInteger(), networkFeeSymbol = plan.from.symbol, networkFeeDecimals = 18,
+            payload = plan, destAddress = plan.recipient, outDecimals = dt, minOutRaw = plan.minOut,
+            note = "Third-party route through SwapKit, which here means NEAR Intents: UNLIKE the other routes this trusts ONE service for the deposit address. " +
+                "Your USDC is sent to a one-time deposit address and the service pays out USDC to YOUR address (it refunds to your address if the swap fails). " +
+                "The wallet builds the transfer itself and checks that SwapKit's reply names your addresses, the USDC contract and your amount, but it cannot " +
+                "verify the deposit address independently. $bridged" +
+                "Capped at \$${SwapKitGuard.MAX_USD.toInt()} per swap. USDC between Ethereum, Base, Arbitrum, Polygon and BNB Chain only. This cannot be undone."
+        )
+    }
 
     suspend fun execute(p: ChainProvider, seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
         val plan = quote.payload as? SwapKitPlan ?: throw IllegalStateException("Not a SwapKit quote")
@@ -240,7 +268,8 @@ class SwapKitRoute(
         val deposit = prepareDeposit(plan, p::isValidAddress)
         val usdc = SwapKitAssets.usdc(plan.from) ?: throw IllegalStateException("This pair is not supported")
         // the wallet builds transfer(deposit, amount) itself: its calldata is exactly what was checked above
-        val txid = p.sendToken(seed, TokenBalance(usdc, "USDC", BigDecimal.ZERO, 6), deposit, BigDecimal(plan.amountIn).movePointLeft(6))
+        val dec = SwapKitAssets.decimals(plan.from)
+        val txid = p.sendToken(seed, TokenBalance(usdc, "USDC", BigDecimal.ZERO, dec), deposit, BigDecimal(plan.amountIn).movePointLeft(dec))
         SwapResult(emptyList(), txid)
     }
 
@@ -249,18 +278,21 @@ class SwapKitRoute(
         check(old.from == p.chain && quote.chain == p.chain) { "Quote is for another network" }
         val plan = plan(p.chain, old.dest, userAddress, old.recipient, old.amountIn)
         val deposit = prepareDeposit(plan, p::isValidAddress)
-        fun amt(v: BigInteger) = BigDecimal(v).movePointLeft(6).stripTrailingZeros().toPlainString()
+        val df = SwapKitAssets.decimals(plan.from)
+        val dt = SwapKitAssets.decimals(plan.dest)
+        fun amtIn(v: BigInteger) = BigDecimal(v).movePointLeft(df).stripTrailingZeros().toPlainString()
+        fun amtOut(v: BigInteger) = BigDecimal(v).movePointLeft(dt).stripTrailingZeros().toPlainString()
         "SWAPKIT DRY RUN, nothing was signed or sent. A deposit address was requested from SwapKit (that sends no funds).\n\n" +
             "Checks passed just now:\n" +
             "- the route is NEAR-only and a plain transfer; the minimum is within 5% of the output\n" +
             "- SwapKit's transaction goes to the ${plan.from.label} USDC contract, from your address, value 0\n" +
-            "- its calldata is transfer(deposit address, ${amt(plan.amountIn)} USDC) and nothing else\n" +
+            "- its calldata is transfer(deposit address, ${amtIn(plan.amountIn)} USDC) and nothing else\n" +
             "- the NEAR quote names your destination address and your refund address\n" +
             "- capped at \$${SwapKitGuard.MAX_USD.toInt()} per swap\n\n" +
-            "Send: ${amt(plan.amountIn)} USDC (a token transfer the wallet builds itself) to $deposit\n" +
+            "Send: ${amtIn(plan.amountIn)} USDC (a token transfer the wallet builds itself) to $deposit\n" +
             "Your ${plan.dest.label} address: ${plan.recipient}\n" +
             "Refund address (if it fails): ${plan.refundTo}\n" +
-            "Expected output: ${amt(plan.amountOut)} USDC, minimum ${amt(plan.minOut)} USDC\n" +
+            "Expected output: ${amtOut(plan.amountOut)} USDC, minimum ${amtOut(plan.minOut)} USDC\n" +
             "Estimated time: about ${plan.etaSec} s\n\n" +
             "TRUST: one service holds the deposit address (SwapKit here means NEAR Intents). The wallet cannot verify that address independently."
     }

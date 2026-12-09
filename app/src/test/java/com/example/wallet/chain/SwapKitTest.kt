@@ -154,8 +154,12 @@ class SwapKitTest {
 
     @Test fun prepareDeposit_returnsTheCheckedAddress_andRefusesATamperedReply() {
         val plan = plan()
-        val good = SwapKitRoute(client(mapOf("/v3/swap" to swapFixture))) { now }
+        val sent = mutableListOf<String>()
+        val good = SwapKitRoute(client(mapOf("/v3/swap" to swapFixture), sent)) { now }
         assertEquals(deposit, good.prepareDeposit(plan, valid))
+        val req = JSONObject(sent.single())
+        assertTrue("the signed quote is only returned when asked for", req.getBoolean("includeAttestation"))
+        assertEquals(setOf("routeId", "sourceAddress", "destinationAddress", "disableBalanceCheck", "includeAttestation"), req.keys().asSequence().toSet())
         val bad = fx(); bad.getJSONObject("tx").put("to", deposit)
         try { SwapKitRoute(client(mapOf("/v3/swap" to bad.toString()))) { now }.prepareDeposit(plan, valid); fail() } catch (e: IllegalStateException) { }
         try { SwapKitRoute(client(mapOf("/v3/swap" to swapFixture))) { now + 700 }.prepareDeposit(plan, valid); fail() } catch (e: IllegalStateException) { assertTrue(e.message!!.contains("too old")) }
@@ -169,14 +173,71 @@ class SwapKitTest {
         assertTrue(SwapKitProxyClient("http://x.test", "t") { _, _, _ -> 200 to "{}" }.problem()!!.contains("https://"))
     }
 
-    @Test fun destinations_areBaseAndArbitrumOnly() {
+    @Test fun destinations_areTheFourCapturedUsdcNetworks() {
         val r = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" })
-        assertEquals(listOf(Chain.ARB), r.destinationsFrom(Chain.BASE))
-        assertEquals(listOf(Chain.BASE), r.destinationsFrom(Chain.ARB))
-        assertTrue(r.destinationsFrom(Chain.ETH).isEmpty() && r.destinationsFrom(Chain.BTC).isEmpty())
+        assertEquals(setOf(Chain.ETH, Chain.ARB, Chain.POL, Chain.BNB), r.destinationsFrom(Chain.BASE).toSet())
+        assertEquals(setOf(Chain.ETH, Chain.BASE, Chain.ARB, Chain.POL), r.destinationsFrom(Chain.BNB).toSet())
+        assertFalse(Chain.BASE in r.destinationsFrom(Chain.BASE))
+        assertTrue(r.destinationsFrom(Chain.BTC).isEmpty() && r.destinationsFrom(Chain.SOL).isEmpty() && r.destinationsFrom(Chain.TRX).isEmpty())
+        assertEquals("nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near", SwapKitAssets.nepId(Chain.ETH))
+        assertEquals("nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near", SwapKitAssets.nepId(Chain.POL))
         assertEquals(baseUsdc, SwapKitAssets.usdc(Chain.BASE))
         assertEquals("0xaf88d065e77c8cC2239327C5EDb3A432268e5831", SwapKitAssets.usdc(Chain.ARB))
-        for (c in SwapKitAssets.chains) assertTrue("pinned contract matches CCTP's", SwapKitAssets.usdc(c).equals(Cctp.usdc(c), ignoreCase = true))
+        for (c in SwapKitAssets.chains.filter { it != Chain.BNB }) assertTrue("pinned contract matches CCTP's", SwapKitAssets.usdc(c).equals(Cctp.usdc(c), ignoreCase = true))
+        // BNB Chain: not a CCTP chain; the pinned address must be the one in the wallet's own token list, with 18 decimals
+        assertTrue(com.example.wallet.data.EvmTokens.BNB.any { it.address.equals(SwapKitAssets.usdc(Chain.BNB), ignoreCase = true) && it.decimals == 18 })
+        assertEquals(18, SwapKitAssets.decimals(Chain.BNB)); assertEquals(6, SwapKitAssets.decimals(Chain.BASE))
+        assertEquals("nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near", SwapKitAssets.nepId(Chain.BNB))
         assertEquals("nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", SwapKitAssets.nepId(Chain.BASE))
+    }
+
+    // ---- BNB Chain USDC (18 decimals). Built from the captured ids, amounts and contract (bsc-base / base-bsc, 2026-12-09) on the shape of
+    // the verbatim Base reply above; the rest of the BNB reply was not read in full, so this fixture is NOT a verbatim capture. ----
+
+    private val bscUsdc = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+    private val tenE18 = BigInteger.TEN.pow(19)
+    private val bnbFixture = swapFixture
+        .replace("\"sellAsset\":\"BASE.USDC-0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\"", "\"sellAsset\":\"BSC.USDC-$bscUsdc\"")
+        .replace("\"to\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\"", "\"to\":\"$bscUsdc\"")
+        .replace("0000000000000000000000000000000000000000000000000000000000989680", "0".repeat(48) + "8ac7230489e80000")
+        .replace("nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near")
+        .replace("\"amount\":\"10000000\"", "\"amount\":\"10000000000000000000\"")
+        .replace("\"amountIn\":\"10000000\"", "\"amountIn\":\"10000000000000000000\"")
+    private fun bnbPlan() = SwapKitPlan(Chain.BNB, Chain.ARB, tenE18, BigInteger.valueOf(9_993_067), BigInteger.valueOf(9_893_136), meLower, me, "cf532d6e-f078-4b47-b284-37c9752e1ea1", now, 34)
+
+    @Test fun bnb_eighteenDecimalAmountsPass_andAreReadPerNetwork() {
+        assertNull(verdict(JSONObject(bnbFixture), bnbPlan()))
+        // the same reply must NOT pass if the plan thinks the amount is 6-decimal 10 USDC
+        assertNotNull(verdict(JSONObject(bnbFixture), SwapKitPlan(Chain.BNB, Chain.ARB, amount, BigInteger.valueOf(9_993_067), BigInteger.valueOf(9_893_136), meLower, me, "cf532d6e-f078-4b47-b284-37c9752e1ea1", now, 34)))
+    }
+
+    @Test fun bnb_calldataAmountMustBeTheEighteenDecimalAmount() {
+        val j = JSONObject(bnbFixture); val t = j.getJSONObject("tx")
+        t.put("data", t.getString("data").dropLast(16) + "8ac7230489e80001")
+        assertTrue(verdict(j, bnbPlan())!!.contains("different amount"))
+        val six = JSONObject(bnbFixture)
+        six.getJSONObject("tx").put("data", "0xa9059cbb" + "0".repeat(24) + "8e11a4f1033606401a47b786574288597ae82541" + "0".repeat(58) + "989680")
+        assertTrue(verdict(six, bnbPlan())!!.contains("different amount"))
+    }
+
+    @Test fun bnb_toBase_andBack_parseRoutesWithTheRightDecimals() {
+        val toBase = JSONObject("""{"sellAsset":"BSC.USDC-$bscUsdc","sellAmount":"10","buyAsset":"BASE.USDC-$baseUsdc","expectedBuyAmount":"9.99458","expectedBuyAmountMaxSlippage":"9.894634",
+"routeId":"r1","providers":["NEAR"],"legs":[{"provider":"NEAR"}],"warnings":[],"txHint":"simpleTransfer","estimatedTime":{"total":34}}""")
+        val r = SwapKitGuard.parseRoute(toBase, Chain.BNB, Chain.BASE, tenE18)!!
+        assertEquals(BigInteger.valueOf(9_994_580), r.amountOut)
+        assertNull("6-decimal amount does not match a BNB sell", SwapKitGuard.parseRoute(toBase, Chain.BNB, Chain.BASE, amount))
+        val back = JSONObject("""{"sellAsset":"BASE.USDC-$baseUsdc","sellAmount":"10","buyAsset":"BSC.USDC-$bscUsdc","expectedBuyAmount":"9.99458","expectedBuyAmountMaxSlippage":"9.894634",
+"routeId":"r2","providers":["NEAR"],"legs":[{"provider":"NEAR"}],"warnings":[],"txHint":"simpleTransfer","estimatedTime":{"total":34}}""")
+        assertEquals(BigInteger("9994580000000000000"), SwapKitGuard.parseRoute(back, Chain.BASE, Chain.BNB, amount)!!.amountOut)
+    }
+
+    @Test fun bnb_feeIsShownInTheSentTokensUnits_andTheNoteWarnsAboutTheBridgedToken() {
+        val route = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" })
+        val q = route.toBridgeQuote(bnbPlan(), SwapAsset(bscUsdc, "USDC", 18), java.math.BigDecimal.ZERO)
+        assertEquals(18, q.decimals); assertEquals(6, q.outDecimals)
+        assertEquals(BigInteger.TEN.pow(19).subtract(BigInteger.valueOf(9_993_067).multiply(BigInteger.TEN.pow(12))), q.feeRaw)
+        assertTrue(q.note!!.contains("Binance-bridged"))
+        val plain = route.toBridgeQuote(plan(), SwapAsset(baseUsdc, "USDC", 6), java.math.BigDecimal.ZERO)
+        assertFalse(plain.note!!.contains("Binance-bridged"))
     }
 }

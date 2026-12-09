@@ -646,12 +646,12 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
             }
         }
         if (selectedDest != null && from != null && !useNear && selectedDest in provider.swapKitDestinations() &&
-            from.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)) {
+            from.id.equals(com.example.wallet.chain.SwapKitAssets.usdc(chain), ignoreCase = true)) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 androidx.compose.material3.Checkbox(checked = useSwapKit, onCheckedChange = { useSwapKit = it; if (it) { useZeroX = false; cctpMode = 0 } })
                 Text(
-                    "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Base and " +
-                        "Arbitrum only. The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
+                    "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Ethereum, Base, " +
+                        "Arbitrum, Polygon and BNB Chain only (BNB Chain's USDC is Binance-bridged, not native). The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

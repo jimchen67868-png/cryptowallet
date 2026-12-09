@@ -548,10 +548,9 @@ class WalletViewModel(
         // cctpMode: 0 = not used, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard (native USDC only)
         // The optional SwapKit route (NEAR-only, native USDC between Base and Arbitrum, capped).
         val viaSwapKit = !viaNear && useSwapKit && dest in provider.swapKitDestinations() &&
-            from?.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)
+            from?.id.equals(com.example.wallet.chain.SwapKitAssets.usdc(chain), ignoreCase = true)
         if (viaSwapKit) {
-            val price = priceOf(chain, from?.id)
-            if (price == null) { message = "No price available, so the \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} limit for this route can't be checked."; return }
+            val price = priceOf(chain, from?.id) ?: 1.0 // a dollar stablecoin; the guard also checks NEAR's own USD figure
             if (amount.toDouble() * price > com.example.wallet.chain.SwapKitGuard.MAX_USD) {
                 message = "The SwapKit route is limited to about \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} per swap."; return
             }

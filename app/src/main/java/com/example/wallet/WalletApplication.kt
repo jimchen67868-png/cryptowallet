@@ -132,7 +132,8 @@ class AppContainer(context: Context) {
                 bridgeRoutes = AcrossRoutes.MAINNET,
                 thor = com.example.wallet.chain.ThorSwaps(),
                 near = com.example.wallet.chain.NearIntentsRoute(),
-                zeroX = zeroXClient
+                zeroX = zeroXClient, swapKit = swapKitRoute,
+                swapKit = swapKitRoute
             ),
             BitcoinProvider(
                 apiBase = "https://mempool.space/api",
@@ -171,7 +172,7 @@ class AppContainer(context: Context) {
                 },
                 // publicnode sometimes answers "Archive requests require a personal token"; these are BNB Chain's own public nodes.
                 rpcFallbacks = listOf("https://bsc-dataseed.bnbchain.org", "https://bsc-dataseed.defibit.io", "https://bsc-dataseed.ninicoin.io"),
-                zeroX = zeroXClient)
+                zeroX = zeroXClient, swapKit = swapKitRoute)
         )
     }
 
