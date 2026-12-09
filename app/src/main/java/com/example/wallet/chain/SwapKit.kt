@@ -216,7 +216,7 @@ class SwapKitRoute(
             val r = routes.optJSONObject(i)?.let { SwapKitGuard.parseRoute(it, from, dest, amountIn) } ?: continue
             if (best == null || r.amountOut > best.amountOut) best = r
         }
-        val b = best ?: throw IllegalStateException("SwapKit has no route this wallet can verify: only NEAR routes are accepted, and none was offered.")
+        val b = best ?: throw IllegalStateException("SwapKit has no route this wallet can verify: only NEAR routes are accepted, and none was offered for this amount. Very small amounts are often not served, so try a larger one.")
         return SwapKitPlan(from, dest, amountIn, b.amountOut, b.minOut, destAddress, user, b.routeId, clockSec(), b.etaSec)
     }
 
