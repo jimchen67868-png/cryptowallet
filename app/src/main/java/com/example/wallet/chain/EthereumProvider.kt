@@ -67,7 +67,9 @@ class EthereumProvider(
     /** Extra public RPC nodes, tried in order when [rpcUrl] refuses a request (see FailoverHttpService). */
     rpcFallbacks: List<String> = emptyList(),
     /** 0x as a second swap venue (mainnet chains whose AllowanceHolder is pinned in ZeroXGuard). Null = ParaSwap only. */
-    private val zeroX: ZeroXProxyClient? = null
+    private val zeroX: ZeroXProxyClient? = null,
+    /** Optional SwapKit route (mainnet Base and Arbitrum only; see [SwapKitRoute]). */
+    private val swapKit: SwapKitRoute? = null
 ) : ChainProvider {
 
     override val chain = evmChain
@@ -692,7 +694,13 @@ class EthereumProvider(
     override val supportsBridge: Boolean
         get() = if (relayTestnet || ccipTestnet) {
             (relayTestnet && RelayTestnet.chainIdOf(chain) != null) || ccipLane != null
-        } else (originRoute != null && bridgeRoutes.size > 1) || thorDestinations().isNotEmpty() || nearDestinations().isNotEmpty()
+        } else (originRoute != null && bridgeRoutes.size > 1) || thorDestinations().isNotEmpty() || nearDestinations().isNotEmpty() || swapKitDestinations().isNotEmpty()
+
+    override fun swapKitDestinations(): List<Chain> =
+        if (isTestnet || swapKit?.isConfigured != true) emptyList() else swapKit.destinationsFrom(chain)
+
+    override suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).quote(this, userAddress, from, dest, destAddress, amount)
 
     override fun nearDestinations(): List<Chain> = if (isTestnet) emptyList() else near?.destinationsFrom(chain).orEmpty()
 
@@ -786,6 +794,7 @@ class EthereumProvider(
         (quote.payload as? CctpPlan)?.let { return@withContext dryRunCctp(userAddress, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext dryRunZeroXBridge(userAddress, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
+        if (quote.payload is SwapKitPlan) return@withContext (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
         val plan = quote.payload as? ThorPlan ?: return@withContext "A dry run is not available for this route."
         val t = thor ?: throw UnsupportedOperationException("Swaps are not supported here")
         check(plan.from == chain && quote.chain == chain) { "Quote is for another network" }
@@ -963,6 +972,7 @@ class EthereumProvider(
         (quote.payload as? CctpPlan)?.let { return@withContext executeCctp(seed, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext executeZeroXBridge(seed, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@EthereumProvider, seed, quote)
+        if (quote.payload is SwapKitPlan) return@withContext (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).execute(this@EthereumProvider, seed, quote)
         if (relayTestnet || ccipTestnet) {
             if (ccipLane != null && quote.from.id != null && CcipTestnet.laneOf(quote.destChain) != null) {
                 return@withContext executeCcip(seed, quote)

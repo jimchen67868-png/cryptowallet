@@ -478,6 +478,8 @@ extra fee). **Untested live:** the on-chain calls, Circle's live API and the Fas
 sender, and on `/v3/swap` the bypass flags (`disableSecurityChecks`, `allowSmartContract*`, `overrideSlippage`, `slippageSetting: OVERRIDE`). Slippage is capped at 3%.
 Secrets: `SWAPKIT_API_KEY` and `APP_TOKEN` (a token of its own). Tests: `node --test swapkit-worker.test.mjs`.
 
+**Added 2026-12-09, UNTESTED live:** an optional SwapKit route for native USDC between Base and Arbitrum only (build settings SWAPKIT_PROXY_URL variable and SWAPKIT_PROXY_TOKEN secret; empty = switched off). It accepts only a route whose single provider is NEAR (SwapKit's NEAR route is 1Click behind SwapKit), builds the USDC transfer itself and checks SwapKit's reply against the captured shape (`SwapKitGuard`). It is capped at $25, trusts one service, and adds nothing CCTP or Across do not already do for this pair. FLASHNET and every other provider are never signed.
+
 SwapKit aggregates THORChain, Maya, Chainflip, NEAR Intents, Mayan and others. Whether a route can be signed safely depends on its transaction: a memo transfer to a THORChain or Maya vault
 can be checked (the wallet already verifies THORChain vaults on two sources), a Chainflip or NEAR deposit address and a Mayan contract call cannot be verified from the transaction alone.
 That is decided only from real responses, which is what the capture below is for. Deploy like the 0x Worker (name it e.g. `wallet-swapkit-proxy`), then capture a quote and a swap (nothing is signed or sent;

@@ -52,6 +52,7 @@ class AppContainer(context: Context) {
 
     /** 0x as a second swap venue next to ParaSwap, only when this build has the 0x proxy (the 0x key stays in the proxy). */
     private val zeroXClient: com.example.wallet.chain.ZeroXProxyClient = com.example.wallet.chain.ZeroXProxyClient()
+    private val swapKitRoute: com.example.wallet.chain.SwapKitRoute = com.example.wallet.chain.SwapKitRoute()
 
     // Custom tokens are stored per network so testnet contracts never leak into mainnet.
     private val testnetTokens = TokenStore(context)
@@ -67,7 +68,8 @@ class AppContainer(context: Context) {
         near: com.example.wallet.chain.NearIntentsRoute? = null,
         nodeReal: (() -> com.example.wallet.chain.NodeRealEndpoint?)? = null,
         rpcFallbacks: List<String> = emptyList(),
-        zeroX: com.example.wallet.chain.ZeroXProxyClient? = null
+        zeroX: com.example.wallet.chain.ZeroXProxyClient? = null,
+        swapKit: com.example.wallet.chain.SwapKitRoute? = null
     ) = EthereumProvider(
         tokenStore = tokens,
         rpcUrl = rpc,
@@ -88,7 +90,8 @@ class AppContainer(context: Context) {
         near = near,
         nodeReal = nodeReal,
         rpcFallbacks = rpcFallbacks,
-        zeroX = zeroX
+        zeroX = zeroX,
+        swapKit = swapKit
     )
 
     private val testnetProviders: List<ChainProvider> by lazy {
@@ -150,10 +153,10 @@ class AppContainer(context: Context) {
             evm(Chain.BASE, "https://base-rpc.publicnode.com", 8453L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BASE, "https://base.blockscout.com/api/v2", "https://basescan.org/tx/", 8453, bridgeRoutes = AcrossRoutes.MAINNET,
                 thor = com.example.wallet.chain.ThorSwaps(), near = com.example.wallet.chain.NearIntentsRoute(),
-                zeroX = zeroXClient),
+                zeroX = zeroXClient, swapKit = swapKitRoute),
             evm(Chain.ARB, "https://arbitrum-one-rpc.publicnode.com", 42161L, mainnetTokens, false,
                 "Mainnet", EvmTokens.ARBITRUM, "https://arbitrum.blockscout.com/api/v2", "https://arbiscan.io/tx/", 42161, bridgeRoutes = AcrossRoutes.MAINNET,
-                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient),
+                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient, swapKit = swapKitRoute),
             evm(Chain.POL, "https://polygon-bor-rpc.publicnode.com", 137L, mainnetTokens, false,
                 "Mainnet", EvmTokens.POLYGON, "https://polygon.blockscout.com/api/v2", "https://polygonscan.com/tx/", 137, bridgeRoutes = AcrossRoutes.MAINNET,
                 near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient),

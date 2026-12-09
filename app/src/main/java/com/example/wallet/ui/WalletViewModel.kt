@@ -522,7 +522,7 @@ class WalletViewModel(
 
     fun requestBridgeQuote(
         chain: Chain, from: TokenBalance?, dest: Chain, amountText: String,
-        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false, cctpMode: Int = 0
+        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false, cctpMode: Int = 0, useSwapKit: Boolean = false
     ) {
         val provider = providers.first { it.chain == chain }
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
@@ -546,18 +546,29 @@ class WalletViewModel(
             }
         }
         // cctpMode: 0 = not used, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard (native USDC only)
-        val viaCctp = !viaNear && cctpMode != 0 && dest in provider.cctpDestinations() && from?.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)
-        val viaZeroX = !viaNear && !viaCctp && useZeroX && dest in provider.zeroXDestinations()
+        // The optional SwapKit route (NEAR-only, native USDC between Base and Arbitrum, capped).
+        val viaSwapKit = !viaNear && useSwapKit && dest in provider.swapKitDestinations() &&
+            from?.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)
+        if (viaSwapKit) {
+            val price = priceOf(chain, from?.id)
+            if (price == null) { message = "No price available, so the \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} limit for this route can't be checked."; return }
+            if (amount.toDouble() * price > com.example.wallet.chain.SwapKitGuard.MAX_USD) {
+                message = "The SwapKit route is limited to about \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} per swap."; return
+            }
+        }
+        val viaCctp = !viaNear && !viaSwapKit && cctpMode != 0 && dest in provider.cctpDestinations() && from?.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)
+        val viaZeroX = !viaNear && !viaSwapKit && !viaCctp && useZeroX && dest in provider.zeroXDestinations()
         if (viaZeroX && from == null) { message = "The 0x route moves tokens such as USDC, not ${chain.symbol} itself."; return }
         sending = true
         viewModelScope.launch(guard) {
             runCatching {
                 val q = if (viaNear) provider.quoteNearIntents(acc.address, fromAsset, dest, destAddress, amount)
+                else if (viaSwapKit) provider.quoteSwapKit(acc.address, fromAsset, dest, destAddress, amount)
                 else if (viaCctp) provider.quoteCctp(acc.address, dest, amount, fast = cctpMode == 1)
                 else if (viaZeroX) provider.quoteZeroXBridge(acc.address, fromAsset, dest, destAddress, amount)
                 else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
                 if (viaNear) nearLossCheck(q)
-                q to (if (viaNear) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
+                q to (if (viaNear || viaSwapKit) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
                 .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo }
                 .onFailure { e ->

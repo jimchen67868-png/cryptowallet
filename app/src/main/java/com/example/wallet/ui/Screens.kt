@@ -580,6 +580,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     var destIndex by remember { mutableStateOf(0) }
     var useNear by remember { mutableStateOf(false) }
     var useZeroX by remember { mutableStateOf(false) }
+    var useSwapKit by remember { mutableStateOf(false) }
     var cctpMode by remember { mutableStateOf(0) } // 0 = off, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard
     var thenIndex by remember { mutableStateOf(-1) }
     var amount by remember { mutableStateOf("") }
@@ -594,9 +595,9 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         Text("To network:")
         destinations.forEachIndexed { i, d ->
             if (i == destIndex) {
-                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             } else {
-                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             }
         }
         val selectedDest = destinations.getOrNull(destIndex)
@@ -644,6 +645,17 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                 )
             }
         }
+        if (selectedDest != null && from != null && !useNear && selectedDest in provider.swapKitDestinations() &&
+            from.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true)) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = useSwapKit, onCheckedChange = { useSwapKit = it; if (it) { useZeroX = false; cctpMode = 0 } })
+                Text(
+                    "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Base and " +
+                        "Arbitrum only. The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
         if (swapOptions.isNotEmpty()) {
             Text("Then swap on arrival (optional):")
             if (thenIndex == -1) {
@@ -680,7 +692,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         }
         if (vm.sending) CircularProgressIndicator()
         Button(
-            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX, cctpMode) } },
+            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX, cctpMode, useSwapKit) } },
             enabled = !vm.sending && amount.isNotBlank() && destinations.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Get quote") }

@@ -127,6 +127,12 @@ interface ChainProvider {
     suspend fun quoteNearIntents(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("NEAR Intents is not available for ${chain.label}")
 
+    /** Networks this provider can reach through the optional SwapKit route (NEAR-only, native USDC Base/Arbitrum, capped; see [SwapKitRoute]). */
+    fun swapKitDestinations(): List<Chain> = emptyList()
+
+    suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
+        throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
+
     /** Networks this provider can reach through the optional 0x route (Across routes only, fully checked; see [ZeroXBridgeGuard]). */
     fun zeroXDestinations(): List<Chain> = emptyList()
 

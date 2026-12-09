@@ -25,6 +25,9 @@ android {
         // Optional 0x proxy (extra swap venue next to ParaSwap). The 0x key is never in the app.
         buildConfigField("String", "ZEROX_PROXY_URL", quoted(envOrProperty("ZEROX_PROXY_URL")))
         buildConfigField("String", "ZEROX_PROXY_TOKEN", quoted(envOrProperty("ZEROX_PROXY_TOKEN")))
+        // Optional SwapKit proxy (NEAR-only, native USDC Base/Arbitrum). The SwapKit key is never in the app.
+        buildConfigField("String", "SWAPKIT_PROXY_URL", quoted(envOrProperty("SWAPKIT_PROXY_URL")))
+        buildConfigField("String", "SWAPKIT_PROXY_TOKEN", quoted(envOrProperty("SWAPKIT_PROXY_TOKEN")))
         buildConfigField("String", "NODEREAL_PROXY_URL", quoted(envOrProperty("NODEREAL_PROXY_URL")))
         buildConfigField("String", "NODEREAL_PROXY_TOKEN", quoted(envOrProperty("NODEREAL_PROXY_TOKEN")))
     }
