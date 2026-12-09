@@ -368,4 +368,93 @@ class NearIntentsTest {
         assertEquals(25.0, NearGuard.MAX_USD, 0.0)
         assertTrue(NearGuard.MAX_LOSS_PERCENT in 5.0..30.0)
     }
+
+    // ---- native USDC as a token (captured SwapKit/1Click quote of 2026-12-09: 10 USDC Base -> Arbitrum) ----
+
+    private val baseUsdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    private val arbUsdc = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+    private val baseUsdcId = "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near"
+    private val arbUsdcId = "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near"
+    private val usdcList = JSONArray()
+        .put(JSONObject().put("assetId", baseUsdcId).put("decimals", 6).put("symbol", "USDC").put("blockchain", "base"))
+        .put(JSONObject().put("assetId", arbUsdcId).put("decimals", 6).put("symbol", "USDC").put("blockchain", "arb"))
+    private val me = "0xA3A0FcCdF214159cE35d4A0066Bb32fe10733D67"
+    private val evmDeposit = "0x8E11A4f1033606401A47B786574288597ae82541"
+    private val evmValid: (String) -> Boolean = { it.startsWith("0x") && it.length == 42 }
+    private val tenUsdc = BigInteger.valueOf(10_000_000)
+    private val usdcAsset = SwapAsset(baseUsdc, "USDC", 6)
+
+    private fun usdcServer(onPost: (JSONObject) -> Unit = {}): Pair<(String) -> String, (String, String) -> String> {
+        val get = { url: String -> if (url.endsWith("/v0/tokens")) usdcList.toString() else throw AssertionError("unexpected GET $url") }
+        val post = { _: String, body: String ->
+            val req = JSONObject(body)
+            onPost(req)
+            val q = JSONObject()
+                .put("amountIn", req.getString("amount")).put("minAmountIn", "1000000").put("amountOut", "9993067").put("minAmountOut", "9893136")
+                .put("amountInUsd", "9.99725").put("amountOutUsd", "9.990318").put("timeEstimate", 34)
+            if (!req.getBoolean("dry")) q.put("depositAddress", evmDeposit)
+            JSONObject().put("quote", q).put("quoteRequest", req).toString()
+        }
+        return get to post
+    }
+
+    @Test fun token_idIsBuiltFromThePinnedContract_andMustBeInTheList() {
+        assertEquals(baseUsdcId, NearTokens.find(usdcList, Chain.BASE, baseUsdc, 6)!!.assetId)
+        assertEquals(arbUsdcId, NearTokens.find(usdcList, Chain.ARB, arbUsdc, 6)!!.assetId)
+        assertNull("wrong decimals", NearTokens.find(usdcList, Chain.BASE, baseUsdc, 18))
+        assertNull("another contract", NearTokens.find(usdcList, Chain.BASE, "0x0000000000000000000000000000000000000001", 6))
+        assertNull("not in the list", NearTokens.find(JSONArray("[]"), Chain.BASE, baseUsdc, 6))
+        assertNull("no prefix for this network", NearTokens.find(usdcList, Chain.BNB, baseUsdc, 6))
+    }
+
+    @Test fun token_planAsksForUsdcBothSides() {
+        var sent: JSONObject? = null
+        val s = usdcServer { sent = it }
+        val plan = NearIntentsRoute("https://example.test", s.first, s.second) { now }
+            .plan(Chain.BASE, Chain.ARB, me, me, tenUsdc, evmValid, usdcAsset)
+        assertEquals(baseUsdcId, sent!!.getString("originAsset")); assertEquals(arbUsdcId, sent!!.getString("destinationAsset"))
+        assertEquals("10000000", sent!!.getString("amount"))
+        assertEquals(me, sent!!.getString("recipient")); assertEquals(me, sent!!.getString("refundTo"))
+        assertEquals(baseUsdc, plan.srcToken); assertEquals(6, plan.srcDecimals); assertEquals("USDC", plan.destSymbol)
+    }
+
+    @Test fun token_otherTokensAndDestinationsAreRefused() {
+        val s = usdcServer()
+        val r = NearIntentsRoute("https://example.test", s.first, s.second) { now }
+        try { r.plan(Chain.BASE, Chain.ARB, me, me, tenUsdc, evmValid, SwapAsset("0x0000000000000000000000000000000000000001", "XYZ", 6)); fail() }
+        catch (e: IllegalArgumentException) { assertTrue(e.message!!, e.message!!.contains("native USDC")) }
+        try { r.plan(Chain.BASE, Chain.BNB, me, me, tenUsdc, evmValid, usdcAsset); fail() }
+        catch (e: IllegalArgumentException) { assertTrue(e.message!!, e.message!!.contains("no native USDC")) }
+    }
+
+    @Test fun token_liveQuoteReturnsTheDepositAddress_andRefusesTheTokenContract() {
+        val s = usdcServer()
+        val r = NearIntentsRoute("https://example.test", s.first, s.second) { now }
+        val plan = r.plan(Chain.BASE, Chain.ARB, me, me, tenUsdc, evmValid, usdcAsset)
+        assertEquals(evmDeposit, r.prepareDeposit(plan, evmValid))
+        val bad = NearIntentsRoute("https://example.test", s.first, { _, b ->
+            val j = JSONObject(s.second("", b)); if (!j.getJSONObject("quoteRequest").getBoolean("dry")) j.getJSONObject("quote").put("depositAddress", baseUsdc); j.toString()
+        }) { now }
+        try { bad.prepareDeposit(plan, evmValid); fail() } catch (e: IllegalStateException) { assertTrue(e.message!!, e.message!!.contains("contract")) }
+    }
+
+    @Test fun solana_mainnetCanSendToBtcAndLtc_devnetCannot() {
+        val main = SolanaProvider(explorerSuffix = "", near = NearIntentsRoute())
+        assertTrue(main.supportsBridge)
+        assertTrue(Chain.BTC in main.nearDestinations() && Chain.LTC in main.nearDestinations())
+        assertFalse(Chain.SOL in main.nearDestinations())
+        assertFalse(SolanaProvider(near = NearIntentsRoute()).supportsBridge)
+        assertFalse(SolanaProvider(explorerSuffix = "").supportsBridge)
+    }
+
+    @Test fun btcAndLtcReachEveryOtherNetwork_andEveryNetworkReachesThem() {
+        for (c in listOf(Chain.BTC, Chain.LTC)) {
+            val out = NearIntentsRoute().destinationsFrom(c)
+            for (d in listOf(Chain.ETH, Chain.BASE, Chain.ARB, Chain.POL, Chain.BNB, Chain.TRX, Chain.SOL)) assertTrue("$c -> $d", d in out)
+        }
+        for (c in listOf(Chain.ETH, Chain.BASE, Chain.ARB, Chain.POL, Chain.BNB, Chain.TRX, Chain.SOL)) {
+            val out = NearIntentsRoute().destinationsFrom(c)
+            assertTrue("$c -> BTC", Chain.BTC in out); assertTrue("$c -> LTC", Chain.LTC in out)
+        }
+    }
 }

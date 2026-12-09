@@ -606,7 +606,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                 androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) { useZeroX = false; cctpMode = 0 } } }, enabled = !onlyNear)
                 Text(
                     (if (onlyNear) "Only available through NEAR Intents: " else "Use NEAR Intents instead: ") +
-                        "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap, native coin only.",
+                        "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap; native coin, or native USDC between networks that have it.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

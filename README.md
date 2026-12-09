@@ -283,6 +283,10 @@ SDK source can't be read automatically, and the solver gateway uses scoped API k
 `tools/capture_train.sh` reads the public web app to find the API address and endpoint names; paste its output to continue.
 
 ## Optional cheaper route: NEAR Intents (mainnet, max about $25 per swap)
+Native USDC (Ethereum, Base, Arbitrum, Polygon) can also be sent this way (added 2026-12-09, UNTESTED live): the wallet builds the `transfer(deposit, amount)`
+call itself, the asset ids are derived from the pinned USDC contracts and must appear in 1Click's token list, and the same $25 cap and checks apply. The Base and
+Arbitrum ids match a real captured quote; the Ethereum and Polygon prefixes ("eth", "pol") were not captured and fail closed if wrong. SwapKit's NEAR route is this same 1Click
+service behind SwapKit (captured 2026-12-09), so SwapKit is not added as a separate venue.
 For small amounts THORChain's roughly fixed payout fee dominates (0.03 LTC -> ETH: THORChain 0.00064158 ETH, NEAR Intents 0.00076007 ETH on 2026-11-29). The Bridge
 screen offers a checkbox "Use NEAR Intents instead" (or the only route, for networks THORChain doesn't serve, e.g. LTC -> Arbitrum). It uses the public 1Click API
 (keyless, 0.2% platform fee, this wallet adds none): the wallet asks for a quote naming YOUR receiving and refund addresses, the service returns a one-time deposit address,

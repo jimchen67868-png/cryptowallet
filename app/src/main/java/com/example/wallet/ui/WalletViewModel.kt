@@ -538,8 +538,10 @@ class WalletViewModel(
         // The optional NEAR Intents route: chosen by the user, or the only route to that network. Native coin only, capped.
         val viaNear = dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
         if (viaNear) {
-            if (from != null) { message = "Only ${chain.symbol} itself can be sent through NEAR Intents, not tokens."; return }
-            val price = priceOf(chain)
+            if (from != null && !(from.id.equals(com.example.wallet.chain.Cctp.usdc(chain), ignoreCase = true) && com.example.wallet.chain.Cctp.usdc(dest) != null)) {
+                message = "Through NEAR Intents only ${chain.symbol} itself, or native USDC to a network that has native USDC, can be sent."; return
+            }
+            val price = priceOf(chain, from?.id)
             if (price == null) { message = "No price available, so the \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} limit for this route can't be checked."; return }
             if (amount.toDouble() * price > com.example.wallet.chain.NearGuard.MAX_USD) {
                 message = "The NEAR Intents route is limited to about \$${com.example.wallet.chain.NearGuard.MAX_USD.toInt()} per swap."; return
@@ -571,9 +573,9 @@ class WalletViewModel(
 
     /** The payout must stay within [com.example.wallet.chain.NearGuard.MAX_LOSS_PERCENT] of the sent value at the app's own prices. */
     private fun nearLossCheck(q: BridgeQuote) {
-        val inUsd = priceOf(q.chain)?.let { q.amountIn.toDouble() * it } ?: return
-        val outUsd = priceOf(q.destChain)?.let { q.amountOut.toDouble() * it } ?: return
-        com.example.wallet.chain.NearGuard.lossCheck(q.amountIn, q.chain.symbol, inUsd, outUsd)?.let { throw IllegalStateException(it) }
+        val inUsd = priceOf(q.chain, q.from.id)?.let { q.amountIn.toDouble() * it } ?: return
+        val outUsd = priceOf(q.destChain, if (q.from.id != null) com.example.wallet.chain.Cctp.usdc(q.destChain) else null)?.let { q.amountOut.toDouble() * it } ?: return
+        com.example.wallet.chain.NearGuard.lossCheck(q.amountIn, q.from.symbol, inUsd, outUsd)?.let { throw IllegalStateException(it) }
     }
 
     /**
