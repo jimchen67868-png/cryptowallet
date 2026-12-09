@@ -56,12 +56,19 @@ class SwapKitProxyClient(
     }
 }
 
-/** Native USDC on the two networks whose SwapKit and 1Click asset names were captured. The contracts come from [Cctp.usdc]. */
+/**
+ * Native USDC on the two networks whose SwapKit and 1Click asset names were captured. The contracts are pinned here in the exact
+ * (checksummed) spelling of the captured reply, because SwapKit's asset names may be case-sensitive; [Cctp.usdc] holds lower case.
+ */
 object SwapKitAssets {
     private val prefix = mapOf(Chain.BASE to "BASE", Chain.ARB to "ARB")
     private val nep = mapOf(Chain.BASE to "base", Chain.ARB to "arb")
+    private val contract = mapOf(
+        Chain.BASE to "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        Chain.ARB to "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+    )
     val chains: List<Chain> get() = prefix.keys.toList()
-    fun usdc(chain: Chain): String? = if (chain in prefix) Cctp.usdc(chain) else null
+    fun usdc(chain: Chain): String? = contract[chain]
     fun asset(chain: Chain): String? = usdc(chain)?.let { "${prefix[chain]}.USDC-$it" }
     fun nepId(chain: Chain): String? = usdc(chain)?.let { "nep141:${nep[chain]}-${it.lowercase()}.omft.near" }
 }

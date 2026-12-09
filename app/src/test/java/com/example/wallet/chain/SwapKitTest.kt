@@ -175,6 +175,8 @@ class SwapKitTest {
         assertEquals(listOf(Chain.BASE), r.destinationsFrom(Chain.ARB))
         assertTrue(r.destinationsFrom(Chain.ETH).isEmpty() && r.destinationsFrom(Chain.BTC).isEmpty())
         assertEquals(baseUsdc, SwapKitAssets.usdc(Chain.BASE))
+        assertEquals("0xaf88d065e77c8cC2239327C5EDb3A432268e5831", SwapKitAssets.usdc(Chain.ARB))
+        for (c in SwapKitAssets.chains) assertTrue("pinned contract matches CCTP's", SwapKitAssets.usdc(c).equals(Cctp.usdc(c), ignoreCase = true))
         assertEquals("nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", SwapKitAssets.nepId(Chain.BASE))
     }
 }
