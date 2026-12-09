@@ -132,7 +132,7 @@ class AppContainer(context: Context) {
                 bridgeRoutes = AcrossRoutes.MAINNET,
                 thor = com.example.wallet.chain.ThorSwaps(),
                 near = com.example.wallet.chain.NearIntentsRoute(),
-                zeroX = zeroXClient, swapKit = swapKitRoute,
+                zeroX = zeroXClient,
                 swapKit = swapKitRoute
             ),
             BitcoinProvider(
@@ -160,7 +160,7 @@ class AppContainer(context: Context) {
                 near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient, swapKit = swapKitRoute),
             evm(Chain.POL, "https://polygon-bor-rpc.publicnode.com", 137L, mainnetTokens, false,
                 "Mainnet", EvmTokens.POLYGON, "https://polygon.blockscout.com/api/v2", "https://polygonscan.com/tx/", 137, bridgeRoutes = AcrossRoutes.MAINNET,
-                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient),
+                near = com.example.wallet.chain.NearIntentsRoute(), zeroX = zeroXClient, swapKit = swapKitRoute),
             evm(Chain.BNB, "https://bsc-rpc.publicnode.com", 56L, mainnetTokens, false,
                 "Mainnet", EvmTokens.BNB, null, "https://bscscan.com/tx/", 56, bridgeRoutes = AcrossRoutes.MAINNET, thor = com.example.wallet.chain.ThorSwaps(),
                 near = com.example.wallet.chain.NearIntentsRoute(),
