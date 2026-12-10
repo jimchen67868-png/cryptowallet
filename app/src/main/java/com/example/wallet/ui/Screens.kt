@@ -87,7 +87,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
         Box(Modifier.padding(pad).fillMaxSize().padding(16.dp)) {
             when (val s = vm.screen) {
                 Screen.Welcome -> WelcomeScreen(vm)
-                Screen.ShowBackup -> BackupScreen(vm)
+                Screen.ShowBackup -> BackupScreen(vm, activity)
                 Screen.ConfirmBackup -> ConfirmBackupScreen(vm, activity)
                 Screen.Import -> ImportScreen(vm, activity)
                 Screen.Locked -> LockedScreen(vm, activity)
@@ -119,7 +119,8 @@ private fun WelcomeScreen(vm: WalletViewModel) {
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = vm::startCreate, modifier = Modifier.fillMaxWidth()) { Text("Create new wallet") }
+        Button(onClick = { vm.startCreate(12) }, modifier = Modifier.fillMaxWidth()) { Text("Create new wallet (12 words)") }
+        OutlinedButton(onClick = { vm.startCreate(24) }, modifier = Modifier.fillMaxWidth()) { Text("Create new wallet (24 words, stronger)") }
         OutlinedButton(onClick = { vm.goTo(Screen.Import) }, modifier = Modifier.fillMaxWidth()) {
             Text("Import with recovery phrase")
         }
@@ -127,7 +128,7 @@ private fun WelcomeScreen(vm: WalletViewModel) {
 }
 
 @Composable
-private fun BackupScreen(vm: WalletViewModel) {
+private fun BackupScreen(vm: WalletViewModel, activity: FragmentActivity) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Write down your recovery phrase", style = MaterialTheme.typography.headlineSmall)
         Text("Anyone with these words can take your funds. Store them offline and never share them. Nobody, including us, can recover them for you.")
@@ -138,7 +139,62 @@ private fun BackupScreen(vm: WalletViewModel) {
                 }
             }
         }
+        BackupFileButton(vm, activity, fromSavedWallet = false, modifier = Modifier.fillMaxWidth())
         Button(onClick = vm::goToConfirm, modifier = Modifier.fillMaxWidth()) { Text("I've written it down") }
+    }
+}
+
+/**
+ * Saves the recovery phrase as an ENCRYPTED file (AES-256, passphrase chosen here) to a place the user picks. The words are never written in plain text.
+ * [compact] shows a small text button (home screen) instead of a full-width one.
+ */
+@Composable
+private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
+    var dialog by remember { mutableStateOf(false) }
+    var pass by remember { mutableStateOf("") }
+    var pass2 by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) vm.saveBackupFile(activity, uri, pass, pass2, fromSavedWallet)
+        pass = ""; pass2 = ""
+    }
+    if (compact) TextButton(onClick = { dialog = true }, modifier = modifier) { Text("Backup file") }
+    else OutlinedButton(onClick = { dialog = true }, modifier = modifier) { Text("Save encrypted backup file") }
+    if (dialog) {
+        AlertDialog(
+            onDismissRequest = { dialog = false; pass = ""; pass2 = ""; problem = null },
+            title = { Text("Encrypted backup file") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "The file is encrypted (AES-256) with a passphrase you choose now. Whoever has the file and guesses the passphrase can take your funds: " +
+                            "use a long passphrase you do not reuse, keep it apart from the file, and do not put the file anywhere you do not control. " +
+                            "The passphrase is not stored; if you lose it the file is useless. Your written words stay the main backup.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pass, onValueChange = { pass = it; problem = null }, label = { Text("Passphrase (12+ characters)") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pass2, onValueChange = { pass2 = it; problem = null }, label = { Text("Repeat passphrase") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                    )
+                    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    problem = com.example.wallet.crypto.SeedBackup.passphraseProblem(pass, pass2)
+                    if (problem == null) { dialog = false; launcher.launch(com.example.wallet.crypto.SeedBackup.FILE_NAME) }
+                }) { Text("Choose where to save") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = false; pass = ""; pass2 = ""; problem = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -176,6 +232,27 @@ private fun ImportScreen(vm: WalletViewModel, activity: FragmentActivity) {
             modifier = Modifier.fillMaxWidth().height(140.dp)
         )
         Button(onClick = { vm.importWallet(activity, phrase) }, modifier = Modifier.fillMaxWidth()) { Text("Import") }
+        var pickedFile by remember { mutableStateOf<android.net.Uri?>(null) }
+        var filePass by remember { mutableStateOf("") }
+        val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+        ) { uri -> if (uri != null) pickedFile = uri }
+        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Import from encrypted backup file") }
+        pickedFile?.let { uri ->
+            AlertDialog(
+                onDismissRequest = { pickedFile = null; filePass = "" },
+                title = { Text("Backup file passphrase") },
+                text = {
+                    OutlinedTextField(
+                        value = filePass, onValueChange = { filePass = it }, label = { Text("Passphrase") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = { TextButton(onClick = { vm.importBackupFile(activity, uri, filePass); pickedFile = null; filePass = "" }) { Text("Import") } },
+                dismissButton = { TextButton(onClick = { pickedFile = null; filePass = "" }) { Text("Cancel") } }
+            )
+        }
         TextButton(onClick = vm::back) { Text("Back") }
     }
 }
@@ -211,6 +288,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             Text("Portfolio", style = MaterialTheme.typography.headlineSmall)
             Row {
                 TextButton(onClick = vm::refreshBalances) { Text("Refresh") }
+                BackupFileButton(vm, activity, fromSavedWallet = true, compact = true)
                 TextButton(onClick = { vm.lock() }) { Text("Lock") }
             }
         }

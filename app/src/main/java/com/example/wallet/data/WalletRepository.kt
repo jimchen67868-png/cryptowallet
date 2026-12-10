@@ -12,7 +12,7 @@ class WalletRepository(
     fun hasWallet() = store.hasWallet()
 
     /** Step 1: generate and show to the user. Nothing is saved yet. */
-    fun generateNewMnemonic(): List<String> = SeedGenerator.generateMnemonic(12)
+    fun generateNewMnemonic(wordCount: Int = 12): List<String> = SeedGenerator.generateMnemonic(wordCount)
 
     /** Step 2: call only after the user confirmed their backup. */
     suspend fun saveWallet(activity: FragmentActivity, words: List<String>): Boolean {

@@ -199,9 +199,58 @@ class WalletViewModel(
     }
 
     // ---- create / backup ----
-    fun startCreate() {
-        pendingWords = repo.generateNewMnemonic()
+    /** 12 words = 128 bits of entropy, 24 words = 256 bits. */
+    fun startCreate(wordCount: Int = 12) {
+        pendingWords = repo.generateNewMnemonic(wordCount)
         screen = Screen.ShowBackup
+    }
+
+    /**
+     * Writes the recovery phrase, encrypted with a passphrase the user chose, to the file the user picked (system file picker).
+     * [fromSavedWallet]: false while the phrase is still on the backup screen; true later, which needs the fingerprint first.
+     * The plain words are never written anywhere.
+     */
+    fun saveBackupFile(activity: FragmentActivity, uri: android.net.Uri, passphrase: String, confirm: String, fromSavedWallet: Boolean) {
+        com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
+        viewModelScope.launch(guard) {
+            val words: List<String> = if (fromSavedWallet) {
+                runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled. No file was written."; return@launch }
+            } else pendingWords
+            if (words.isEmpty()) { message = "No recovery phrase to save."; return@launch }
+            val result = runCatching {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = com.example.wallet.crypto.SeedBackup.encrypt(words, passphrase)
+                    val out = activity.contentResolver.openOutputStream(uri, "w") ?: throw java.io.IOException("Could not open the file")
+                    out.use { it.write(bytes) }
+                }
+            }
+            message = result.fold(
+                { "Encrypted backup file saved. The passphrase is NOT stored anywhere: keep it apart from the file. Your written words remain the main backup.\n\n" +
+                    "To open the file without this app: ${com.example.wallet.crypto.SeedBackup.OPEN_BY_HAND}" },
+                { "Could not save the file: ${it.message}" }
+            )
+        }
+    }
+
+    /** Restores a wallet from an encrypted backup file written by [saveBackupFile]. */
+    fun importBackupFile(activity: FragmentActivity, uri: android.net.Uri, passphrase: String) {
+        viewModelScope.launch(guard) {
+            val words = runCatching {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val input = activity.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Could not open the file")
+                    // read at most one byte more than the largest valid file (readNBytes needs API 33; minSdk is 30)
+                    val bytes = input.use { st ->
+                        val buf = ByteArray(com.example.wallet.crypto.SeedBackup.MAX_FILE_BYTES + 1)
+                        var n = 0
+                        while (n < buf.size) { val r = st.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+                        buf.copyOf(n)
+                    }
+                    com.example.wallet.crypto.SeedBackup.decrypt(bytes, passphrase)
+                }
+            }.getOrElse { message = it.message ?: "Could not read the file."; return@launch }
+            val saved = runCatching { repo.importWallet(activity, words.joinToString(" ")) }.getOrNull()
+            if (saved == null) message = "Authentication cancelled." else startSession(saved)
+        }
     }
 
     fun goToConfirm() {
