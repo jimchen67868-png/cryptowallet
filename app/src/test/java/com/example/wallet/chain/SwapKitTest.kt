@@ -141,12 +141,18 @@ class SwapKitTest {
     @Test fun plan_refusesWhenOnlyUnverifiableRoutesAreOffered() {
         val resp = JSONObject().put("routes", JSONArray().put(route("FLASHNET"))).toString()
         try { SwapKitRoute(client(mapOf("/v3/quote" to resp))) { now }.plan(Chain.BASE, Chain.ARB, me, meLower, amount); fail() }
-        catch (e: IllegalStateException) { assertTrue(e.message!!, e.message!!.contains("only NEAR routes")) }
+        catch (e: IllegalStateException) {
+            assertTrue(e.message!!, e.message!!.contains("only NEAR routes"))
+            assertTrue("says what SwapKit returned", e.message!!.contains("FLASHNET: not a NEAR-only route"))
+        }
     }
 
     @Test fun parseRoute_rejectsOddRoutes() {
         assertNotNull(SwapKitGuard.parseRoute(route("NEAR"), Chain.BASE, Chain.ARB, amount))
         assertNull(SwapKitGuard.parseRoute(route("NEAR", hint = "evmCall"), Chain.BASE, Chain.ARB, amount))
+        assertEquals("not a plain transfer", SwapKitGuard.rejectReason(route("NEAR", hint = "evmCall"), Chain.BASE, Chain.ARB, amount))
+        assertEquals("different sell amount", SwapKitGuard.rejectReason(route("NEAR"), Chain.BASE, Chain.ARB, BigInteger.valueOf(11_000_000)))
+        assertNull(SwapKitGuard.rejectReason(route("NEAR"), Chain.BASE, Chain.ARB, amount))
         assertNull(SwapKitGuard.parseRoute(route("NEAR", min = "9.0"), Chain.BASE, Chain.ARB, amount))
         assertNull(SwapKitGuard.parseRoute(route("NEAR"), Chain.BASE, Chain.ARB, BigInteger.valueOf(11_000_000)))
         assertNull(SwapKitGuard.parseRoute(route("NEAR"), Chain.ARB, Chain.BASE, amount))

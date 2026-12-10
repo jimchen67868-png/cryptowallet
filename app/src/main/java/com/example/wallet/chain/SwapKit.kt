@@ -129,22 +129,35 @@ object SwapKitGuard {
     }
 
     /** The route if it is a NEAR-only, plain-transfer route for exactly this pair and amount with a sane minimum; otherwise null. */
-    fun parseRoute(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false): Route? {
-        if (!onlyNear(r)) return null
-        val legs = r.optJSONArray("legs") ?: return null
-        if (legs.length() != 1 || legs.optJSONObject(0)?.optString("provider") != "NEAR") return null
-        if (!same(r.str("sellAsset"), SwapKitAssets.asset(from, native) ?: return null)) return null
-        if (!same(r.str("buyAsset"), SwapKitAssets.asset(dest, native) ?: return null)) return null
-        if (amt(r.str("sellAmount"), SwapKitAssets.decimals(from, native)) != amountIn) return null
-        val out = amt(r.str("expectedBuyAmount"), SwapKitAssets.decimals(dest, native)) ?: return null
-        val min = amt(r.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest, native)) ?: return null
-        if (out.signum() <= 0 || min.signum() <= 0 || min > out) return null
-        if (min.multiply(BigInteger.valueOf(100)) < out.multiply(BigInteger.valueOf(95))) return null
-        if (r.str("txHint") != "simpleTransfer") return null
-        if ((r.optJSONArray("warnings")?.length() ?: 0) != 0) return null
+    fun parseRoute(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false): Route? =
+        examine(r, from, dest, amountIn, native).first
+
+    /** Why [parseRoute] refuses this route (short, safe to show), or null if it accepts it. */
+    fun rejectReason(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false): String? =
+        examine(r, from, dest, amountIn, native).second
+
+    fun providerNames(r: JSONObject): String {
+        val p = r.optJSONArray("providers") ?: return "unknown"
+        return (0 until p.length()).joinToString("+") { p.optString(it) }.ifBlank { "unknown" }.take(40)
+    }
+
+    private fun examine(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean): Pair<Route?, String?> {
+        fun no(why: String): Pair<Route?, String?> = null to why
+        if (!onlyNear(r)) return no("not a NEAR-only route")
+        val legs = r.optJSONArray("legs") ?: return no("no legs")
+        if (legs.length() != 1 || legs.optJSONObject(0)?.optString("provider") != "NEAR") return no("more than one leg")
+        if (!same(r.str("sellAsset"), SwapKitAssets.asset(from, native) ?: return no("unsupported sell asset"))) return no("different sell asset")
+        if (!same(r.str("buyAsset"), SwapKitAssets.asset(dest, native) ?: return no("unsupported buy asset"))) return no("different buy asset")
+        if (amt(r.str("sellAmount"), SwapKitAssets.decimals(from, native)) != amountIn) return no("different sell amount")
+        val out = amt(r.str("expectedBuyAmount"), SwapKitAssets.decimals(dest, native)) ?: return no("unreadable output amount")
+        val min = amt(r.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest, native)) ?: return no("unreadable minimum")
+        if (out.signum() <= 0 || min.signum() <= 0 || min > out) return no("inconsistent output")
+        if (min.multiply(BigInteger.valueOf(100)) < out.multiply(BigInteger.valueOf(95))) return no("minimum too far below output")
+        if (r.str("txHint") != "simpleTransfer") return no("not a plain transfer")
+        if ((r.optJSONArray("warnings")?.length() ?: 0) != 0) return no("has warnings")
         val id = r.str("routeId")
-        if (id.isBlank()) return null
-        return Route(id, out, min, r.optJSONObject("estimatedTime")?.optDouble("total", 0.0)?.toLong() ?: 0L)
+        if (id.isBlank()) return no("no route id")
+        return Route(id, out, min, r.optJSONObject("estimatedTime")?.optDouble("total", 0.0)?.toLong() ?: 0L) to null
     }
 
     /** Null if the /v3/swap reply may be used, otherwise the reason it may not. Every comparison below is against a real captured reply. */
@@ -253,11 +266,18 @@ class SwapKitRoute(
         val routes = resp.optJSONArray("routes")
             ?: throw IllegalStateException("SwapKit: " + (if (resp.isNull("message")) "" else resp.optString("message", "")).ifBlank { "no routes returned" }.take(200))
         var best: SwapKitGuard.Route? = null
+        val seen = mutableListOf<String>()
         for (i in 0 until routes.length()) {
-            val r = routes.optJSONObject(i)?.let { SwapKitGuard.parseRoute(it, from, dest, amountIn, native) } ?: continue
+            val obj = routes.optJSONObject(i) ?: continue
+            val r = SwapKitGuard.parseRoute(obj, from, dest, amountIn, native)
+            if (r == null) { seen += SwapKitGuard.providerNames(obj) + ": " + SwapKitGuard.rejectReason(obj, from, dest, amountIn, native); continue }
             if (best == null || r.amountOut > best.amountOut) best = r
         }
-        val b = best ?: throw IllegalStateException("SwapKit has no route this wallet can verify: only NEAR routes are accepted, and none was offered for this amount. Very small amounts are often not served, so try a larger one.")
+        val b = best ?: throw IllegalStateException(
+            "SwapKit has no route this wallet can verify: only NEAR routes are accepted, and none was offered for this amount. " +
+                "Very small amounts are often not served, so try a larger one. " +
+                (if (seen.isEmpty()) "SwapKit returned no routes." else "SwapKit returned: " + seen.joinToString("; ").take(300))
+        )
         return SwapKitPlan(from, dest, amountIn, b.amountOut, b.minOut, destAddress, user, b.routeId, clockSec(), b.etaSec, native)
     }
 
