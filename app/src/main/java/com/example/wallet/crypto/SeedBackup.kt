@@ -79,8 +79,9 @@ object SeedBackup {
         try {
             val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
             c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
-            plain = try { c.doFinal(body) } catch (e: GeneralSecurityException) { throw IllegalArgumentException(WRONG) }
-            val words = String(plain, Charsets.UTF_8).trim().lowercase().split(Regex("\\s+"))
+            val decrypted: ByteArray = try { c.doFinal(body) } catch (e: GeneralSecurityException) { throw IllegalArgumentException(WRONG) }
+            plain = decrypted
+            val words = String(decrypted, Charsets.UTF_8).trim().lowercase().split(Regex("\\s+"))
             require(SeedGenerator.isValid(words)) { WRONG }
             return words
         } finally {
