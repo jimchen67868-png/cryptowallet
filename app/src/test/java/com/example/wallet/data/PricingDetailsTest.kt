@@ -69,4 +69,33 @@ class PricingDetailsTest {
         assertEquals("0", PricingDetails.num(BigDecimal.ZERO))
         assertEquals("2", PricingDetails.num(BigDecimal("2.000000")))
     }
+
+    @Test fun valueAfterGas_isReceivedMinusGas_andNetAgainstWhatYouPay() {
+        // pay 10 @ $1 = $10; receive 9.5 @ $1 = $9.50; gas 0.002 @ $1500 = $3.00  ->  $6.50 left, net -$3.50 = -35.0%
+        val t = text(PricingDetails.rows(BigDecimal("10"), "USDC", 1.0, BigDecimal("9.5"), "USDC", 1.0, networkFee = BigDecimal("0.002"), networkFeeSymbol = "ETH", networkFeeUsd = 1500.0))
+        assertTrue(t, t.contains("Value after gas fee: \$6.50 (receive \$9.50 minus gas fee \$3.00)"))
+        assertTrue(t, t.contains("Net result after gas fee: \u2212\$3.50 (\u221235.0% of what you pay)"))
+    }
+
+    @Test fun valueAfterGas_positiveAndNoFeeEstimated() {
+        val up = text(PricingDetails.rows(BigDecimal("10"), "A", 1.0, BigDecimal("10.2"), "B", 1.0, networkFee = BigDecimal("0.0001"), networkFeeSymbol = "ETH", networkFeeUsd = 1000.0))
+        assertTrue(up, up.contains("Net result after gas fee: +\$0.10 (+1.0% of what you pay)"))
+        val none = text(PricingDetails.rows(BigDecimal("10"), "A", 1.0, BigDecimal("9.9"), "B", 1.0))
+        assertTrue(none, none.contains("no gas fee was estimated, so none is deducted"))
+        assertTrue(none, none.contains("Net result after gas fee: \u2212\$0.10"))
+    }
+
+    @Test fun valueAfterGas_leftOutWhenItCannotBeComputed() {
+        assertFalse(text(PricingDetails.rows(BigDecimal.ONE, "A", null, BigDecimal.ONE, "B", 1.0)).contains("after gas fee"))
+        assertFalse("a fee given only as text can't be deducted",
+            text(PricingDetails.rows(BigDecimal.ONE, "A", 1.0, BigDecimal.ONE, "B", 1.0, networkFeeText = "about \$0.05")).contains("after gas fee"))
+        assertFalse("a fee whose coin has no price can't be deducted",
+            text(PricingDetails.rows(BigDecimal.ONE, "A", 1.0, BigDecimal.ONE, "B", 1.0, networkFee = BigDecimal("0.001"), networkFeeSymbol = "X", networkFeeUsd = null)).contains("after gas fee"))
+    }
+
+    @Test fun signedUsd_formatting() {
+        assertEquals("\u2212\$3.50", PricingDetails.signedUsd(-3.5))
+        assertEquals("+\$0.10", PricingDetails.signedUsd(0.1))
+        assertEquals("\$0.00", PricingDetails.signedUsd(0.001))
+    }
 }

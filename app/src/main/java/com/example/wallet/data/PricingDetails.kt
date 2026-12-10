@@ -36,6 +36,13 @@ object PricingDetails {
 
     private fun worth(amount: BigDecimal, price: Double?): Double? = price?.let { amount.toDouble() * it }
 
+    /** "\u2212$0.45" / "+$0.12" / "$0.00". */
+    fun signedUsd(v: Double): String {
+        if (abs(v) <= 0.005) return "\$0.00"
+        val body = usd(abs(v)) ?: return "?"
+        return if (v < 0) "\u2212$body" else "+$body"
+    }
+
     fun rows(
         amountIn: BigDecimal, fromSymbol: String, fromUsd: Double?,
         amountOut: BigDecimal, toSymbol: String, toUsd: Double?,
@@ -74,6 +81,21 @@ object PricingDetails {
             networkFeeText != null -> rows += Row("Network fee", networkFeeText)
             networkFee != null && networkFee.signum() > 0 ->
                 rows += Row("Network fee", "${num(networkFee)} ${networkFeeSymbol.orEmpty()}".trim() + (usd(worth(networkFee, networkFeeUsd))?.let { " ($it)" } ?: ""))
+        }
+        // What is left in dollars once the network (gas) fee is taken off what you receive, and the net result against what you pay.
+        // Only when both sides have a price. A fee shown only as text, or one whose coin has no price, cannot be deducted.
+        if (inUsd != null && outUsd != null && inUsd > 0 && networkFeeText == null) {
+            val hasFee = networkFee != null && networkFee.signum() > 0
+            val gasUsd = if (hasFee) worth(networkFee!!, networkFeeUsd) else 0.0
+            if (gasUsd != null) {
+                val after = outUsd - gasUsd
+                val net = after - inUsd
+                rows += Row(
+                    "Value after gas fee",
+                    (usd(after) ?: "?") + if (hasFee) " (receive ${usd(outUsd)} minus gas fee ${usd(gasUsd)})" else " (receive ${usd(outUsd)}; no gas fee was estimated, so none is deducted)"
+                )
+                rows += Row("Net result after gas fee", signedUsd(net) + " (" + percent(net / inUsd * 100.0) + " of what you pay)")
+            }
         }
         if (slippagePercent != null) rows += Row("Max slippage", String.format(Locale.US, "%.1f%%", slippagePercent))
         rows += Row("Wallet fee", "none (this wallet adds no fee on top)")

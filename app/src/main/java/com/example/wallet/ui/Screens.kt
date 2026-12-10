@@ -732,9 +732,12 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                         "\nPRICING DETAILS\n" +
                         PricingDetails.asText(
                             PricingDetails.rows(
-                                amountIn = q.amountIn, fromSymbol = symbol, fromUsd = vm.priceOf(q.chain, q.from.id),
+                                amountIn = q.amountIn, fromSymbol = symbol,
+                                // a SwapKit USDC route is dollars for dollars: if the price list has no entry for that token, count it as $1 (an estimate)
+                                fromUsd = vm.priceOf(q.chain, q.from.id) ?: if (q.payload is com.example.wallet.chain.SwapKitPlan && q.from.id != null) 1.0 else null,
                                 amountOut = q.amountOut, toSymbol = q.outSymbol,
-                                toUsd = if (q.from.id != null) vm.priceOf(q.chain, q.from.id) else vm.priceOf(q.destChain),
+                                toUsd = if (q.from.id != null) (vm.priceOf(q.chain, q.from.id) ?: if (q.payload is com.example.wallet.chain.SwapKitPlan) 1.0 else null)
+                                else vm.priceOf(q.destChain),
                                 minOut = q.minOut, providerFee = q.fee, providerFeePercent = q.feePercent,
                                 networkFee = q.networkFee, networkFeeSymbol = q.networkFeeSymbol, networkFeeUsd = vm.priceOf(q.chain)
                             )
