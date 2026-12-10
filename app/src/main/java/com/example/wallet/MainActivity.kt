@@ -20,6 +20,14 @@ class MainActivity : FragmentActivity() {
         WalletViewModelFactory((application as WalletApplication).container)
     }
 
+    // Registered here, not inside a screen: the app locks itself when the file picker opens, which removes the screen, and a picker result
+    // registered by a screen would be lost (leaving an empty file).
+    private val backupPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri -> vm.writePreparedBackup(this, uri) }
+
+    fun pickBackupLocation() = backupPicker.launch(com.example.wallet.crypto.SeedBackup.FILE_NAME)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Block screenshots, screen recording and the recents thumbnail.

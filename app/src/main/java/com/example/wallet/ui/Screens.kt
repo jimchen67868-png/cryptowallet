@@ -154,12 +154,6 @@ private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fr
     var pass by remember { mutableStateOf("") }
     var pass2 by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
-    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        if (uri != null) vm.saveBackupFile(activity, uri, pass, pass2, fromSavedWallet)
-        pass = ""; pass2 = ""
-    }
     if (compact) TextButton(onClick = { dialog = true }, modifier = modifier) { Text("Backup file") }
     else OutlinedButton(onClick = { dialog = true }, modifier = modifier) { Text("Save encrypted backup file") }
     if (dialog) {
@@ -190,7 +184,12 @@ private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fr
             confirmButton = {
                 TextButton(onClick = {
                     problem = com.example.wallet.crypto.SeedBackup.passphraseProblem(pass, pass2)
-                    if (problem == null) { dialog = false; launcher.launch(com.example.wallet.crypto.SeedBackup.FILE_NAME) }
+                    if (problem == null) {
+                        // encrypt first (and ask for the fingerprint when saving later), then open the picker; the result is handled by MainActivity
+                        val p = pass; val p2 = pass2
+                        dialog = false; pass = ""; pass2 = ""
+                        vm.prepareBackupFile(activity, p, p2, fromSavedWallet) { (activity as? com.example.wallet.MainActivity)?.pickBackupLocation() }
+                    }
                 }) { Text("Choose where to save") }
             },
             dismissButton = { TextButton(onClick = { dialog = false; pass = ""; pass2 = ""; problem = null }) { Text("Cancel") } }

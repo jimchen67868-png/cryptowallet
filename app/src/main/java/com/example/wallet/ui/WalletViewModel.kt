@@ -205,25 +205,43 @@ class WalletViewModel(
         screen = Screen.ShowBackup
     }
 
+    /** The encrypted backup, waiting for the user to pick where to save it. It is encrypted, so keeping it in memory briefly is safe. */
+    private var preparedBackup: ByteArray? = null
+
     /**
-     * Writes the recovery phrase, encrypted with a passphrase the user chose, to the file the user picked (system file picker).
-     * [fromSavedWallet]: false while the phrase is still on the backup screen; true later, which needs the fingerprint first.
-     * The plain words are never written anywhere.
+     * Step 1 of saving a backup file: checks the passphrase, asks for the fingerprint when the phrase comes from the saved wallet, and ENCRYPTS now,
+     * before the file picker opens. The app locks itself whenever it leaves the foreground (the picker counts), so nothing may depend on the
+     * unlocked session afterwards. [onReady] then opens the picker. The plain words are never written anywhere.
      */
-    fun saveBackupFile(activity: FragmentActivity, uri: android.net.Uri, passphrase: String, confirm: String, fromSavedWallet: Boolean) {
+    fun prepareBackupFile(activity: FragmentActivity, passphrase: String, confirm: String, fromSavedWallet: Boolean, onReady: () -> Unit) {
         com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
         viewModelScope.launch(guard) {
             val words: List<String> = if (fromSavedWallet) {
                 runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled. No file was written."; return@launch }
             } else pendingWords
             if (words.isEmpty()) { message = "No recovery phrase to save."; return@launch }
+            val bytes = runCatching { withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.wallet.crypto.SeedBackup.encrypt(words, passphrase) } }
+                .getOrElse { message = "Could not encrypt the backup: ${it.message}"; return@launch }
+            preparedBackup?.fill(0)
+            preparedBackup = bytes
+            onReady()
+        }
+    }
+
+    /** Step 2: the user picked a place (or cancelled). Writes the already-encrypted bytes; works even if the app locked in the meantime. */
+    fun writePreparedBackup(activity: FragmentActivity, uri: android.net.Uri?) {
+        val bytes = preparedBackup
+        preparedBackup = null
+        if (uri == null) { bytes?.fill(0); message = "No file was saved."; return }
+        if (bytes == null) { message = "The backup was no longer in memory (the app was restarted). The empty file that was created can be deleted. Please try again."; return }
+        viewModelScope.launch(guard) {
             val result = runCatching {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val bytes = com.example.wallet.crypto.SeedBackup.encrypt(words, passphrase)
-                    val out = activity.contentResolver.openOutputStream(uri, "w") ?: throw java.io.IOException("Could not open the file")
+                    val out = activity.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("Could not open the file")
                     out.use { it.write(bytes) }
                 }
             }
+            bytes.fill(0)
             message = result.fold(
                 { "Encrypted backup file saved. The passphrase is NOT stored anywhere: keep it apart from the file. Your written words remain the main backup.\n\n" +
                     "To open the file without this app: ${com.example.wallet.crypto.SeedBackup.OPEN_BY_HAND}" },
