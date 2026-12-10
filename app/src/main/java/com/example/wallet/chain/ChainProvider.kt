@@ -130,6 +130,9 @@ interface ChainProvider {
     /** Networks this provider can reach through the optional SwapKit route (NEAR-only, native USDC Base/Arbitrum, capped; see [SwapKitRoute]). */
     fun swapKitDestinations(): List<Chain> = emptyList()
 
+    /** Whether the SwapKit route can send [from] (null = the native coin) to [dest]. */
+    fun swapKitSupports(from: SwapAsset?, dest: Chain): Boolean = false
+
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 

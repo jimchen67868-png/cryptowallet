@@ -240,4 +240,80 @@ class SwapKitTest {
         val plain = route.toBridgeQuote(plan(), SwapAsset(baseUsdc, "USDC", 6), java.math.BigDecimal.ZERO)
         assertFalse(plain.note!!.contains("Binance-bridged"))
     }
+
+    // ---- native coin: ETH -> BTC. Built from the captured values of eth-btc (0.007 ETH, 2026-12-09: deposit/target, value, empty data, NEAR ids,
+    // recipient, refund, amount) on the shape of the verbatim Base reply; the amounts out, USD figures and deadline are illustrative. NOT a verbatim capture. ----
+
+    private val btcAddr = "bc1qkqe42fq868lk3ckmnl6g4c9tu7p74h7857as4d"
+    private val nativeDeposit = "0x2CF6ED92cA78eC46A8d454D890C9bc7df3e615D6"
+    private val sevenFinney = BigInteger.valueOf(7_000_000_000_000_000L)
+    private val nativeFixture = """
+{"sellAsset":"ETH.ETH","sellAmount":"0.007","buyAsset":"BTC.BTC","expectedBuyAmount":"0.00018938","expectedBuyAmountMaxSlippage":"0.0001837",
+"routeId":"native-1","providers":["NEAR"],"legs":[{"provider":"NEAR"}],"warnings":[],"txHint":"simpleTransfer",
+"sourceAddress":"$meLower","destinationAddress":"$btcAddr","targetAddress":"$nativeDeposit","inboundAddress":"$nativeDeposit","txType":"EVM",
+"tx":{"to":"$nativeDeposit","from":"$meLower","gas":"0xc738","value":"0x18de76816d8000","data":"0x"},
+"meta":{"nearSignedQuote":{"quoteRequest":{"dry":false,"swapType":"EXACT_INPUT","originAsset":"nep141:eth.omft.near","depositType":"ORIGIN_CHAIN",
+"destinationAsset":"1cs_v1:btc:native:coin","amount":"7000000000000000","refundTo":"$me","refundType":"ORIGIN_CHAIN","recipient":"$btcAddr",
+"recipientType":"DESTINATION_CHAIN","deadline":"2026-12-09T01:33:19.000Z","appFees":[{"recipient":"notconfig.near","fee":0},{"recipient":"x","fee":1}]},
+"quote":{"amountIn":"7000000000000000","amountInUsd":"9.92","amountOut":"18938","amountOutUsd":"9.0","minAmountOut":"18370","depositAddress":"$nativeDeposit"}}}}"""
+    private fun nplan() = SwapKitPlan(Chain.ETH, Chain.BTC, sevenFinney, BigInteger.valueOf(18_938), BigInteger.valueOf(18_370), btcAddr, me, "native-1", now, 642, native = true)
+    private fun nverdict(j: JSONObject) = SwapKitGuard.checkSwap(j, nplan(), me, now, valid)
+
+    @Test fun native_ethToBtc_passes() = assertNull(nverdict(JSONObject(nativeFixture)))
+
+    @Test fun native_transactionMustBeAPlainTransferOfTheExactAmountToTheDepositAddress() {
+        val a = JSONObject(nativeFixture); a.getJSONObject("tx").put("to", deposit); assertTrue(nverdict(a)!!.contains("deposit address"))
+        val b = JSONObject(nativeFixture); b.getJSONObject("tx").put("value", "0x18de76816d8001"); assertTrue(nverdict(b)!!.contains("different amount"))
+        val c = JSONObject(nativeFixture); c.getJSONObject("tx").put("data", "0xa9059cbb"); assertTrue(nverdict(c)!!.contains("extra data"))
+        val d = JSONObject(nativeFixture); d.getJSONObject("tx").put("from", deposit); assertTrue(nverdict(d)!!.contains("different address"))
+        val e = JSONObject(nativeFixture); e.getJSONObject("tx").put("data", ""); assertNull("empty data is also a plain transfer", nverdict(e))
+    }
+
+    @Test fun native_signedQuoteMustNameYourAddressesAndAssets() {
+        val r = JSONObject(nativeFixture); nsq(r).getJSONObject("quoteRequest").put("recipient", "bc1qother"); assertTrue(nverdict(r)!!.contains("different address than yours"))
+        val f = JSONObject(nativeFixture); nsq(f).getJSONObject("quoteRequest").put("refundTo", deposit); assertTrue(nverdict(f)!!.contains("refund"))
+        val o = JSONObject(nativeFixture); nsq(o).getJSONObject("quoteRequest").put("originAsset", "nep141:bnb.omdep.near"); assertTrue(nverdict(o)!!.contains("different assets"))
+        val d = JSONObject(nativeFixture); nsq(d).getJSONObject("quoteRequest").put("destinationAsset", "nep141:eth.omft.near"); assertTrue(nverdict(d)!!.contains("different assets"))
+        val dep = JSONObject(nativeFixture); nsq(dep).getJSONObject("quote").put("depositAddress", deposit); assertTrue(nverdict(dep)!!.contains("different deposit"))
+    }
+
+    @Test fun native_usdFiguresAreChecked() {
+        val loss = JSONObject(nativeFixture); nsq(loss).getJSONObject("quote").put("amountOutUsd", "5.0"); assertTrue(nverdict(loss)!!.contains("much less"))
+        val big = JSONObject(nativeFixture); nsq(big).getJSONObject("quote").put("amountInUsd", "500.0"); assertTrue(nverdict(big)!!.contains("limited"))
+    }
+
+    @Test fun native_pairSupport() {
+        val r = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" })
+        assertTrue(r.supports(Chain.ETH, true, Chain.BTC)); assertTrue(r.supports(Chain.BNB, true, Chain.ETH)); assertTrue(r.supports(Chain.ETH, true, Chain.BNB))
+        assertFalse("Bitcoin can't be sent (no signed route without funds)", r.supports(Chain.BTC, true, Chain.ETH))
+        assertFalse("Base/Arbitrum/Polygon coins are not captured", r.supports(Chain.BASE, true, Chain.ETH))
+        assertFalse("not to an uncaptured destination", r.supports(Chain.ETH, true, Chain.BASE))
+        assertFalse("USDC is not captured for BTC", r.supports(Chain.ETH, false, Chain.BTC))
+        assertFalse(r.supports(Chain.ETH, true, Chain.ETH))
+        assertEquals(setOf(Chain.BNB, Chain.BTC), r.nativeDestinationsFrom(Chain.ETH).toSet())
+        assertEquals(setOf(Chain.ETH, Chain.BTC), r.nativeDestinationsFrom(Chain.BNB).toSet())
+        assertTrue(r.nativeDestinationsFrom(Chain.BTC).isEmpty() && r.nativeDestinationsFrom(Chain.BASE).isEmpty())
+        assertEquals("ETH.ETH", SwapKitAssets.asset(Chain.ETH, true)); assertEquals("BSC.BNB", SwapKitAssets.asset(Chain.BNB, true)); assertEquals("BTC.BTC", SwapKitAssets.asset(Chain.BTC, true))
+        assertEquals("1cs_v1:btc:native:coin", SwapKitAssets.nepId(Chain.BTC, true))
+        assertEquals(8, SwapKitAssets.decimals(Chain.BTC, true)); assertEquals(18, SwapKitAssets.decimals(Chain.ETH, true)); assertEquals(6, SwapKitAssets.decimals(Chain.ETH))
+    }
+
+    @Test fun native_planAsksForTheCoinsAndRefusesTokenRoutes() {
+        val sent = mutableListOf<String>()
+        val route = JSONObject("""{"sellAsset":"ETH.ETH","sellAmount":"0.007","buyAsset":"BTC.BTC","expectedBuyAmount":"0.00018938","expectedBuyAmountMaxSlippage":"0.0001837",
+"routeId":"native-1","providers":["NEAR"],"legs":[{"provider":"NEAR"}],"warnings":[],"txHint":"simpleTransfer","estimatedTime":{"total":642.5}}""")
+        val resp = JSONObject().put("routes", JSONArray().put(route)).toString()
+        val plan = SwapKitRoute(client(mapOf("/v3/quote" to resp), sent)) { now }.plan(Chain.ETH, Chain.BTC, me, btcAddr, sevenFinney, native = true)
+        val req = JSONObject(sent.single())
+        assertEquals("ETH.ETH", req.getString("sellAsset")); assertEquals("BTC.BTC", req.getString("buyAsset")); assertEquals("0.007", req.getString("sellAmount"))
+        assertEquals(BigInteger.valueOf(18_938), plan.amountOut); assertTrue(plan.native)
+        // the same reply is not a USDC route
+        assertNull(SwapKitGuard.parseRoute(route, Chain.ETH, Chain.BTC, sevenFinney, native = false))
+    }
+
+    @Test fun native_quoteHasNoInventedFee_andShowsTheOtherCoin() {
+        val q = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" }).toBridgeQuote(nplan(), SwapAsset(null, "ETH", 18), java.math.BigDecimal.ZERO)
+        assertEquals(BigInteger.ZERO, q.feeRaw); assertEquals("BTC", q.outSymbol); assertEquals(8, q.outDecimals); assertEquals(18, q.decimals)
+        assertFalse(q.note!!.contains("USDC contract")); assertFalse(q.note!!.contains("Binance-bridged"))
+    }
 }

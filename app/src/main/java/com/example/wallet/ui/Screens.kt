@@ -576,7 +576,7 @@ private fun java.math.BigDecimal.plain(): String = stripTrailingZeros().toPlainS
 private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain, from: TokenBalance?) {
     val provider = vm.providers.first { it.chain == chain }
     val symbol = from?.symbol ?: chain.symbol
-    val destinations = (provider.bridgeDestinations() + provider.nearDestinations()).distinct()
+    val destinations = (provider.bridgeDestinations() + provider.nearDestinations() + provider.swapKitDestinations()).distinct()
     var destIndex by remember { mutableStateOf(0) }
     var useNear by remember { mutableStateOf(false) }
     var useZeroX by remember { mutableStateOf(false) }
@@ -604,7 +604,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         if (selectedDest != null && selectedDest in provider.nearDestinations()) {
             val onlyNear = selectedDest !in provider.bridgeDestinations()
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(checked = useNear || onlyNear, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) { useZeroX = false; cctpMode = 0 } } }, enabled = !onlyNear)
+                androidx.compose.material3.Checkbox(checked = (useNear || onlyNear) && !useSwapKit, onCheckedChange = { if (!onlyNear) { useNear = it; if (it) { useZeroX = false; cctpMode = 0 } } }, enabled = !onlyNear)
                 Text(
                     (if (onlyNear) "Only available through NEAR Intents: " else "Use NEAR Intents instead: ") +
                         "usually cheaper for small amounts, but it trusts ONE service for the deposit address. Max about \$25 per swap, native coin only.",
@@ -645,13 +645,17 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                 )
             }
         }
-        if (selectedDest != null && from != null && !useNear && selectedDest in provider.swapKitDestinations() &&
-            from.id.equals(com.example.wallet.chain.SwapKitAssets.usdc(chain), ignoreCase = true)) {
+        val swapKitFrom = from?.let { com.example.wallet.chain.SwapAsset(it.id, it.symbol, it.decimals) }
+        if (selectedDest != null && provider.swapKitSupports(swapKitFrom, selectedDest)) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(checked = useSwapKit, onCheckedChange = { useSwapKit = it; if (it) { useZeroX = false; cctpMode = 0 } })
+                androidx.compose.material3.Checkbox(checked = useSwapKit, onCheckedChange = { useSwapKit = it; if (it) { useNear = false; useZeroX = false; cctpMode = 0 } })
                 Text(
-                    "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Ethereum, Base, " +
-                        "Arbitrum, Polygon and BNB Chain only (BNB Chain's USDC is Binance-bridged, not native). The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
+                    if (from == null)
+                        "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap. A plain coin transfer " +
+                            "that the wallet checks against SwapKit's signed quote. The direct NEAR option above does the same without the extra hop; use this to compare prices."
+                    else
+                        "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Ethereum, Base, " +
+                            "Arbitrum, Polygon and BNB Chain only (BNB Chain's USDC is Binance-bridged, not native). The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

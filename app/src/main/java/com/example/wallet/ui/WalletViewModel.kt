@@ -536,7 +536,9 @@ class WalletViewModel(
         val destAddress = accounts.firstOrNull { it.chain == dest }?.address
         if (destAddress == null) { message = "No ${dest.label} address in this wallet"; return }
         // The optional NEAR Intents route: chosen by the user, or the only route to that network. Native coin only, capped.
-        val viaNear = dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
+        // SwapKit, when ticked and possible for this pair, takes precedence over the NEAR route that is otherwise forced for a network only NEAR reaches.
+        val viaSwapKit = useSwapKit && provider.swapKitSupports(fromAsset, dest)
+        val viaNear = !viaSwapKit && dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
         if (viaNear) {
             if (from != null) { message = "Only ${chain.symbol} itself can be sent through NEAR Intents, not tokens."; return }
             val price = priceOf(chain)
@@ -546,11 +548,11 @@ class WalletViewModel(
             }
         }
         // cctpMode: 0 = not used, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard (native USDC only)
-        // The optional SwapKit route (NEAR-only, native USDC between Base and Arbitrum, capped).
-        val viaSwapKit = !viaNear && useSwapKit && dest in provider.swapKitDestinations() &&
-            from?.id.equals(com.example.wallet.chain.SwapKitAssets.usdc(chain), ignoreCase = true)
+        // The optional SwapKit route (NEAR-only: USDC between five networks, or ETH/BNB coin to ETH/BNB/BTC; capped).
         if (viaSwapKit) {
-            val price = priceOf(chain, from?.id) ?: 1.0 // a dollar stablecoin; the guard also checks NEAR's own USD figure
+            // a USDC amount is dollars; a coin needs a real price, otherwise the cap can't be checked
+            val price = priceOf(chain, from?.id) ?: if (from != null) 1.0 else null
+            if (price == null) { message = "No price available, so the \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} limit for this route can't be checked."; return }
             if (amount.toDouble() * price > com.example.wallet.chain.SwapKitGuard.MAX_USD) {
                 message = "The SwapKit route is limited to about \$${com.example.wallet.chain.SwapKitGuard.MAX_USD.toInt()} per swap."; return
             }
@@ -566,7 +568,7 @@ class WalletViewModel(
                 else if (viaCctp) provider.quoteCctp(acc.address, dest, amount, fast = cctpMode == 1)
                 else if (viaZeroX) provider.quoteZeroXBridge(acc.address, fromAsset, dest, destAddress, amount)
                 else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
-                if (viaNear) nearLossCheck(q)
+                if (viaNear || (viaSwapKit && from == null)) nearLossCheck(q) // coin to coin: compare the payout with the amount sent at the app's own prices
                 q to (if (viaNear || viaSwapKit) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
                 .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo }

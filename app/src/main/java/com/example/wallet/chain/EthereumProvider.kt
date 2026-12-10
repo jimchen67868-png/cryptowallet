@@ -697,7 +697,15 @@ class EthereumProvider(
         } else (originRoute != null && bridgeRoutes.size > 1) || thorDestinations().isNotEmpty() || nearDestinations().isNotEmpty() || swapKitDestinations().isNotEmpty()
 
     override fun swapKitDestinations(): List<Chain> =
-        if (isTestnet || swapKit?.isConfigured != true) emptyList() else swapKit.destinationsFrom(chain)
+        if (isTestnet || swapKit?.isConfigured != true) emptyList()
+        else (swapKit.destinationsFrom(chain) + swapKit.nativeDestinationsFrom(chain)).distinct()
+
+    override fun swapKitSupports(from: SwapAsset?, dest: Chain): Boolean {
+        val r = swapKit ?: return false
+        if (isTestnet || !r.isConfigured) return false
+        return if (from == null || from.id == null) r.supports(chain, true, dest)
+        else from.id.equals(SwapKitAssets.usdc(chain), ignoreCase = true) && r.supports(chain, false, dest)
+    }
 
     override suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).quote(this, userAddress, from, dest, destAddress, amount)
