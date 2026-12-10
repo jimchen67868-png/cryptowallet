@@ -101,6 +101,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 Screen.MainnetWarning -> MainnetWarningScreen(vm)
             }
             ArrivalSwapDialog(vm, activity)
+            BackupFileDialogs(vm, activity)
             CrashDialog()
         }
     }
@@ -145,54 +146,123 @@ private fun BackupScreen(vm: WalletViewModel, activity: FragmentActivity) {
 }
 
 /**
- * Saves the recovery phrase as an ENCRYPTED file (AES-256, passphrase chosen here) to a place the user picks. The words are never written in plain text.
- * [compact] shows a small text button (home screen) instead of a full-width one.
+ * Backup actions. [compact] (home screen) is a small "Backup" button that opens a menu: save an encrypted file, show the phrase (fingerprint), or look
+ * at the phrase inside a backup file. Otherwise it is the full-width "Save encrypted backup file" button of the new-wallet screen.
  */
 @Composable
 private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
-    var dialog by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var save by remember { mutableStateOf(false) }
+    if (compact) TextButton(onClick = { menu = true }, modifier = modifier) { Text("Backup") }
+    else OutlinedButton(onClick = { save = true }, modifier = modifier) { Text("Save encrypted backup file") }
+    if (menu) {
+        AlertDialog(
+            onDismissRequest = { menu = false },
+            title = { Text("Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { menu = false; save = true }, modifier = Modifier.fillMaxWidth()) { Text("Save encrypted backup file") }
+                    TextButton(onClick = { menu = false; vm.showSavedPhrase(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Show my recovery phrase (fingerprint)") }
+                    TextButton(onClick = {
+                        menu = false
+                        vm.startOpenBackupFile(OpenPurpose.VIEW)
+                        (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
+                    }, modifier = Modifier.fillMaxWidth()) { Text("View the phrase in a backup file") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { menu = false }) { Text("Close") } }
+        )
+    }
+    if (save) BackupSaveDialog(vm, activity, fromSavedWallet) { save = false }
+}
+
+/** Asks for a passphrase, encrypts, then opens the file picker (the result is handled by MainActivity, which survives the auto-lock). */
+@Composable
+private fun BackupSaveDialog(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, onDone: () -> Unit) {
     var pass by remember { mutableStateOf("") }
     var pass2 by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
-    if (compact) TextButton(onClick = { dialog = true }, modifier = modifier) { Text("Backup file") }
-    else OutlinedButton(onClick = { dialog = true }, modifier = modifier) { Text("Save encrypted backup file") }
-    if (dialog) {
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Encrypted backup file") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "The file is encrypted (AES-256) with a passphrase you choose now. Whoever has the file and guesses the passphrase can take your funds: " +
+                        "use a long passphrase you do not reuse, keep it apart from the file, and do not put the file anywhere you do not control. " +
+                        "The passphrase is not stored; if you lose it the file is useless. Your written words stay the main backup.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = pass, onValueChange = { pass = it; problem = null }, label = { Text("Passphrase (12+ characters)") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pass2, onValueChange = { pass2 = it; problem = null }, label = { Text("Repeat passphrase") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                )
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                problem = com.example.wallet.crypto.SeedBackup.passphraseProblem(pass, pass2)
+                if (problem == null) {
+                    val p = pass; val p2 = pass2
+                    onDone()
+                    vm.prepareBackupFile(activity, p, p2, fromSavedWallet) { (activity as? com.example.wallet.MainActivity)?.pickBackupLocation() }
+                }
+            }) { Text("Choose where to save") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } }
+    )
+}
+
+/**
+ * Dialogs that must work on top of any screen, because the app locks itself while a file picker is open: the passphrase for a backup file that was
+ * just picked, and the recovery phrase on screen. The window is marked secure (no screenshots), and there is deliberately no Copy button for the
+ * phrase: the clipboard is readable by other apps.
+ */
+@Composable
+private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
+    if (vm.pickedBackupUri != null) {
+        var pass by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { dialog = false; pass = ""; pass2 = ""; problem = null },
-            title = { Text("Encrypted backup file") },
+            onDismissRequest = { vm.cancelOpenBackup() },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            title = { Text(if (vm.backupOpenPurpose == OpenPurpose.IMPORT) "Import from backup file" else "View backup file") },
+            text = {
+                OutlinedTextField(
+                    value = pass, onValueChange = { pass = it }, label = { Text("Backup file passphrase") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = { TextButton(onClick = { val p = pass; pass = ""; vm.openBackupFile(activity, p) }) { Text("Open") } },
+            dismissButton = { TextButton(onClick = { pass = ""; vm.cancelOpenBackup() }) { Text("Cancel") } }
+        )
+    }
+    vm.shownPhrase?.let { words ->
+        AlertDialog(
+            onDismissRequest = { vm.hidePhrase() },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            title = { Text("Recovery phrase (${words.size} words)") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "The file is encrypted (AES-256) with a passphrase you choose now. Whoever has the file and guesses the passphrase can take your funds: " +
-                            "use a long passphrase you do not reuse, keep it apart from the file, and do not put the file anywhere you do not control. " +
-                            "The passphrase is not stored; if you lose it the file is useless. Your written words stay the main backup.",
+                        "Anyone who sees these words can take everything. Make sure nobody is watching. It hides itself when you leave the app.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    OutlinedTextField(
-                        value = pass, onValueChange = { pass = it; problem = null }, label = { Text("Passphrase (12+ characters)") }, singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pass2, onValueChange = { pass2 = it; problem = null }, label = { Text("Repeat passphrase") }, singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
-                    )
-                    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    words.chunked(2).forEachIndexed { row, pair ->
+                        Row(Modifier.fillMaxWidth()) {
+                            pair.forEachIndexed { col, w -> Text("${row * 2 + col + 1}. $w", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge) }
+                        }
+                    }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    problem = com.example.wallet.crypto.SeedBackup.passphraseProblem(pass, pass2)
-                    if (problem == null) {
-                        // encrypt first (and ask for the fingerprint when saving later), then open the picker; the result is handled by MainActivity
-                        val p = pass; val p2 = pass2
-                        dialog = false; pass = ""; pass2 = ""
-                        vm.prepareBackupFile(activity, p, p2, fromSavedWallet) { (activity as? com.example.wallet.MainActivity)?.pickBackupLocation() }
-                    }
-                }) { Text("Choose where to save") }
-            },
-            dismissButton = { TextButton(onClick = { dialog = false; pass = ""; pass2 = ""; problem = null }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { vm.hidePhrase() }) { Text("Hide") } }
         )
     }
 }
@@ -231,27 +301,14 @@ private fun ImportScreen(vm: WalletViewModel, activity: FragmentActivity) {
             modifier = Modifier.fillMaxWidth().height(140.dp)
         )
         Button(onClick = { vm.importWallet(activity, phrase) }, modifier = Modifier.fillMaxWidth()) { Text("Import") }
-        var pickedFile by remember { mutableStateOf<android.net.Uri?>(null) }
-        var filePass by remember { mutableStateOf("") }
-        val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-        ) { uri -> if (uri != null) pickedFile = uri }
-        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Import from encrypted backup file") }
-        pickedFile?.let { uri ->
-            AlertDialog(
-                onDismissRequest = { pickedFile = null; filePass = "" },
-                title = { Text("Backup file passphrase") },
-                text = {
-                    OutlinedTextField(
-                        value = filePass, onValueChange = { filePass = it }, label = { Text("Passphrase") }, singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
-                    )
-                },
-                confirmButton = { TextButton(onClick = { vm.importBackupFile(activity, uri, filePass); pickedFile = null; filePass = "" }) { Text("Import") } },
-                dismissButton = { TextButton(onClick = { pickedFile = null; filePass = "" }) { Text("Cancel") } }
-            )
-        }
+        OutlinedButton(onClick = {
+            vm.startOpenBackupFile(OpenPurpose.IMPORT)
+            (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
+        }, modifier = Modifier.fillMaxWidth()) { Text("Import from encrypted backup file") }
+        OutlinedButton(onClick = {
+            vm.startOpenBackupFile(OpenPurpose.VIEW)
+            (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
+        }, modifier = Modifier.fillMaxWidth()) { Text("View the phrase in a backup file (no import)") }
         TextButton(onClick = vm::back) { Text("Back") }
     }
 }

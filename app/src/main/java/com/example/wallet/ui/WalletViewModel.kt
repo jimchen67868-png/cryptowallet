@@ -96,6 +96,9 @@ sealed interface Screen {
     object MainnetWarning : Screen
 }
 
+/** Why an encrypted backup file is being opened: just look at the phrase, or restore a wallet from it. */
+enum class OpenPurpose { VIEW, IMPORT }
+
 class WalletViewModel(
     private val repo: WalletRepository,
     private val providersFor: (Network) -> List<ChainProvider>,
@@ -250,8 +253,33 @@ class WalletViewModel(
         }
     }
 
-    /** Restores a wallet from an encrypted backup file written by [saveBackupFile]. */
-    fun importBackupFile(activity: FragmentActivity, uri: android.net.Uri, passphrase: String) {
+    /** The recovery phrase being shown on screen (from the saved wallet after the fingerprint, or from a backup file). Cleared whenever the app leaves the foreground. */
+    var shownPhrase by mutableStateOf<List<String>?>(null)
+        private set
+    fun hidePhrase() { shownPhrase = null }
+
+    /** Shows the saved wallet's phrase after the fingerprint. */
+    fun showSavedPhrase(activity: FragmentActivity) {
+        viewModelScope.launch(guard) {
+            val words = runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
+            shownPhrase = words
+        }
+    }
+
+    /** An encrypted backup file the user picked; the passphrase is asked for next (at the top level, so a lock while the picker was open cannot lose it). */
+    var pickedBackupUri by mutableStateOf<android.net.Uri?>(null)
+        private set
+    var backupOpenPurpose by mutableStateOf(OpenPurpose.VIEW)
+        private set
+    fun startOpenBackupFile(purpose: OpenPurpose) { backupOpenPurpose = purpose; pickedBackupUri = null }
+    fun onBackupFilePicked(uri: android.net.Uri?) { pickedBackupUri = uri }
+    fun cancelOpenBackup() { pickedBackupUri = null }
+
+    /** Decrypts the picked backup file, then shows the phrase or restores the wallet from it. */
+    fun openBackupFile(activity: FragmentActivity, passphrase: String) {
+        val uri = pickedBackupUri ?: return
+        val purpose = backupOpenPurpose
+        pickedBackupUri = null
         viewModelScope.launch(guard) {
             val words = runCatching {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -266,8 +294,12 @@ class WalletViewModel(
                     com.example.wallet.crypto.SeedBackup.decrypt(bytes, passphrase)
                 }
             }.getOrElse { message = it.message ?: "Could not read the file."; return@launch }
-            val saved = runCatching { repo.importWallet(activity, words.joinToString(" ")) }.getOrNull()
-            if (saved == null) message = "Authentication cancelled." else startSession(saved)
+            if (purpose == OpenPurpose.VIEW) {
+                shownPhrase = words
+            } else {
+                val saved = runCatching { repo.importWallet(activity, words.joinToString(" ")) }.getOrNull()
+                if (saved == null) message = "Authentication cancelled." else startSession(saved)
+            }
         }
     }
 
@@ -340,6 +372,7 @@ class WalletViewModel(
 
     /** Wipes the seed from memory. Called when the app goes to the background. */
     fun lock(force: Boolean = false) {
+        shownPhrase = null // a phrase on screen never survives the app leaving the foreground
         if (seed == null && !force) return
         if (seed != null) {
             // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.

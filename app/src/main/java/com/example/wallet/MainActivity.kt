@@ -28,6 +28,12 @@ class MainActivity : FragmentActivity() {
 
     fun pickBackupLocation() = backupPicker.launch(com.example.wallet.crypto.SeedBackup.FILE_NAME)
 
+    private val backupOpener = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> vm.onBackupFilePicked(uri) }
+
+    fun pickBackupFileToOpen() = backupOpener.launch(arrayOf("*/*"))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Block screenshots, screen recording and the recents thumbnail.
