@@ -63,6 +63,16 @@ class SolanaProvider(
         }
     }
 
+    override fun exportPrivateKey(seed: ByteArray): PrivateKeyExport {
+        val sk = privateKey(seed)
+        try {
+            // the 64-byte "secret key" (32-byte key followed by the 32-byte public key), Base58: the format Phantom and Solflare import
+            return PrivateKeyExport("Base58, 64 bytes (Phantom or Solflare: import a private key).", Base58.encode(sk + publicKey(sk)))
+        } finally {
+            sk.fill(0)
+        }
+    }
+
     private fun rpc(method: String, params: String): JSONObject {
         val body = """{"jsonrpc":"2.0","id":1,"method":"$method","params":$params}"""
         val json = JSONObject(Http.postJson(rpcUrl, body))

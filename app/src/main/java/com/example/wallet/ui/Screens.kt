@@ -163,6 +163,7 @@ private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fr
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { menu = false; save = true }, modifier = Modifier.fillMaxWidth()) { Text("Save encrypted backup file") }
                     TextButton(onClick = { menu = false; vm.showSavedPhrase(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Show my recovery phrase (fingerprint)") }
+                    TextButton(onClick = { menu = false; vm.showPrivateKeys(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Show private keys (fingerprint)") }
                     TextButton(onClick = {
                         menu = false
                         vm.startOpenBackupFile(OpenPurpose.VIEW)
@@ -242,6 +243,39 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
             },
             confirmButton = { TextButton(onClick = { val p = pass; pass = ""; vm.openBackupFile(activity, p) }) { Text("Open") } },
             dismissButton = { TextButton(onClick = { pass = ""; vm.cancelOpenBackup() }) { Text("Cancel") } }
+        )
+    }
+    vm.shownKeys?.let { rows ->
+        AlertDialog(
+            onDismissRequest = { vm.hideKeys() },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            title = { Text("Private keys") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "A private key gives full control of that one account, with no recovery phrase needed. Anyone who sees it can take its funds. " +
+                            "Never type it into a website or send it in a message. Your recovery phrase is the safer backup; keys are for importing one account into another wallet. " +
+                            "They hide themselves when you leave the app.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    rows.forEach { r ->
+                        androidx.compose.runtime.key(r.chain) {
+                            var visible by remember { mutableStateOf(false) }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${r.chain.label} (${r.chain.symbol})", style = MaterialTheme.typography.titleSmall)
+                                Text(r.address, style = MaterialTheme.typography.bodySmall)
+                                Text(r.format, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    if (visible) r.key else "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+                                    style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                )
+                                TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.hideKeys() }) { Text("Close") } }
         )
     }
     vm.shownPhrase?.let { words ->

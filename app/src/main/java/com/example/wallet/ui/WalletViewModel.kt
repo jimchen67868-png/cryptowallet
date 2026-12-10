@@ -258,6 +258,27 @@ class WalletViewModel(
         private set
     fun hidePhrase() { shownPhrase = null }
 
+    /** One account's private key for the screen. */
+    class KeyRow(val chain: Chain, val address: String, val format: String, val key: String)
+
+    /** Private keys on screen (after the fingerprint). Cleared whenever the app leaves the foreground. */
+    var shownKeys by mutableStateOf<List<KeyRow>?>(null)
+        private set
+    fun hideKeys() { shownKeys = null }
+
+    /** Shows the private key of every account on the current networks, after the fingerprint. */
+    fun showPrivateKeys(activity: FragmentActivity) {
+        viewModelScope.launch(guard) {
+            val words = runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
+            val s = SeedGenerator.toSeed(words)
+            try {
+                shownKeys = providers.mapNotNull { p -> p.exportPrivateKey(s)?.let { KeyRow(p.chain, p.deriveAddress(s), it.format, it.key) } }
+            } finally {
+                s.fill(0)
+            }
+        }
+    }
+
     /** Shows the saved wallet's phrase after the fingerprint. */
     fun showSavedPhrase(activity: FragmentActivity) {
         viewModelScope.launch(guard) {
@@ -372,7 +393,8 @@ class WalletViewModel(
 
     /** Wipes the seed from memory. Called when the app goes to the background. */
     fun lock(force: Boolean = false) {
-        shownPhrase = null // a phrase on screen never survives the app leaving the foreground
+        shownPhrase = null // a phrase or key on screen never survives the app leaving the foreground
+        shownKeys = null
         if (seed == null && !force) return
         if (seed != null) {
             // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.

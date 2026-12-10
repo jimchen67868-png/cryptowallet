@@ -130,6 +130,12 @@ interface ChainProvider {
     /** Networks this provider can reach through the optional SwapKit route (NEAR-only, native USDC Base/Arbitrum, capped; see [SwapKitRoute]). */
     fun swapKitDestinations(): List<Chain> = emptyList()
 
+    /**
+     * The private key of this chain's account in a format other wallets can import, or null if the chain has none to show. Only ever called after
+     * the fingerprint, and the result is shown on a secure screen that hides itself when the app leaves the foreground.
+     */
+    fun exportPrivateKey(seed: ByteArray): PrivateKeyExport? = null
+
     /** Whether the SwapKit route can send [from] (null = the native coin) to [dest]. */
     fun swapKitSupports(from: SwapAsset?, dest: Chain): Boolean = false
 
@@ -194,3 +200,6 @@ interface ChainProvider {
         throw UnsupportedOperationException("Token transfers are not supported on ${chain.symbol}")
     }
 }
+
+/** A private key as text, with a plain description of the format. */
+class PrivateKeyExport(val format: String, val key: String)

@@ -87,6 +87,11 @@ class EthereumProvider(
 
     override fun deriveAddress(seed: ByteArray): String = credentials(seed).address
 
+    override fun exportPrivateKey(seed: ByteArray): PrivateKeyExport = PrivateKeyExport(
+        "Hex, 64 characters (import as a private key). The same key controls the same address on every EVM network in this wallet: Ethereum, Base, Arbitrum, Polygon and BNB Chain.",
+        com.example.wallet.crypto.Wif.hex64(credentials(seed).ecKeyPair.privateKey)
+    )
+
     override suspend fun getBalance(address: String): BigDecimal = withContext(Dispatchers.IO) {
         val res = web3.ethGetBalance(address, DefaultBlockParameterName.LATEST).send()
         if (res.hasError()) throw IllegalStateException(res.error.message)

@@ -51,6 +51,9 @@ class TronProvider(
     override fun deriveAddress(seed: ByteArray): String =
         TronAddress.toBase58(TronAddress.fromKeyPair(keyPair(seed)))
 
+    override fun exportPrivateKey(seed: ByteArray): PrivateKeyExport =
+        PrivateKeyExport("Hex, 64 characters (TronLink: import a private key).", com.example.wallet.crypto.Wif.hex64(keyPair(seed).privateKey))
+
     override fun isValidAddress(address: String): Boolean = TronAddress.decode(address) != null
 
     override fun explorerUrl(txId: String) = explorerTxUrl + txId

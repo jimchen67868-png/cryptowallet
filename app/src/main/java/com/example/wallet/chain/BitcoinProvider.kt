@@ -52,6 +52,14 @@ class BitcoinProvider(
         return Bech32.encodeSegwitV0(hrp, Hd.hash160(pub))
     }
 
+    override fun exportPrivateKey(seed: ByteArray): PrivateKeyExport {
+        val version = if (isTestnet) 0xEF else if (coinType == 2) 0xB0 else 0x80
+        return PrivateKeyExport(
+            "WIF, compressed. It controls the native SegWit address (${hrp}1...). In Electrum import it with the prefix p2wpkh: in front of the key.",
+            com.example.wallet.crypto.Wif.encode(keyPair(seed).privateKey, version)
+        )
+    }
+
     override suspend fun getBalance(address: String): BigDecimal = withContext(Dispatchers.IO) {
         val json = JSONObject(Http.get("$apiBase/address/$address"))
         val s = json.getJSONObject("chain_stats")
