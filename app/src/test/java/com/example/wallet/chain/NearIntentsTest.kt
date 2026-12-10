@@ -223,7 +223,10 @@ class NearIntentsTest {
     @Test fun plan_turnsAServiceErrorIntoAMessage() {
         val bad = NearIntentsRoute("https://example.test", { tokens.toString() }, { _, _ -> """{"message":"Amount is too low for bridge, try at least 5000000"}""" }) { now }
         try { bad.plan(Chain.LTC, Chain.ETH, userLtc, ethDest, amount, anyValid); fail() }
-        catch (e: IllegalStateException) { assertTrue(e.message!!, e.message!!.contains("Amount is too low")) }
+        catch (e: IllegalStateException) {
+            // the raw "try at least 5000000" is now shown in whole coins of the coin being sent
+            assertTrue(e.message!!, e.message!!.contains("needs at least") && e.message!!.contains("LTC") && e.message!!.contains("larger amount"))
+        }
     }
 
     @Test fun prepareDeposit_returnsTheCheckedAddress() {
