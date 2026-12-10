@@ -143,6 +143,11 @@ class WalletViewModel(
         private set
     var pendingBridge by mutableStateOf<BridgeQuote?>(null)
         private set
+    /** Set when a quote was fetched for more than the balance: the quote is shown as a preview and nothing can be confirmed. */
+    var bridgeShortfall by mutableStateOf<String?>(null)
+        private set
+    var swapShortfall by mutableStateOf<String?>(null)
+        private set
     var pendingCombo by mutableStateOf<ComboPlan?>(null)
         private set
     var bridgeJobs by mutableStateOf<List<BridgeSwapJob>>(emptyList())
@@ -281,6 +286,8 @@ class WalletViewModel(
         pendingSend = null
         pendingSwap = null
         pendingBridge = null
+        bridgeShortfall = null
+        swapShortfall = null
         pendingCombo = null
         pendingArrival = null
         stopWatching()
@@ -392,21 +399,25 @@ class WalletViewModel(
         if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
         val fromAsset = SwapAsset(from?.id, from?.symbol ?: chain.symbol, from?.decimals ?: provider.nativeDecimals)
         val balance = from?.balance ?: acc.balance
-        if (balance != null && amount > balance) { message = "Amount exceeds your ${fromAsset.symbol} balance"; return }
+        // Not enough balance: still fetch the quote so it can be looked at, but it is a preview only and cannot be confirmed.
+        val shortfall = if (balance != null && amount > balance)
+            "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent."
+        else null
         limitError(chain, from?.id, amount)?.let { message = it; return }
         sending = true
         viewModelScope.launch(guard) {
             runCatching { provider.quoteSwap(acc.address, fromAsset, to, amount) }
-                .onSuccess { pendingSwap = it }
+                .onSuccess { pendingSwap = it; swapShortfall = shortfall }
                 .onFailure { message = it.message ?: "Could not get a quote" }
             sending = false
         }
     }
 
-    fun cancelSwap() { pendingSwap = null }
+    fun cancelSwap() { pendingSwap = null; swapShortfall = null }
 
     fun confirmSwap(activity: FragmentActivity) {
         val q = pendingSwap ?: return
+        swapShortfall?.let { message = "$it Nothing was sent."; return }
         pendingSwap = null
         val provider = providers.first { it.chain == q.chain }
         val s = seed?.copyOf() ?: return
@@ -531,7 +542,10 @@ class WalletViewModel(
         if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
         val fromAsset = SwapAsset(from?.id, from?.symbol ?: chain.symbol, from?.decimals ?: provider.nativeDecimals)
         val balance = from?.balance ?: acc.balance
-        if (balance != null && amount > balance) { message = "Amount exceeds your ${fromAsset.symbol} balance"; return }
+        // Not enough balance: still fetch the quote so it can be looked at, but it is a preview only and cannot be confirmed.
+        val shortfall = if (balance != null && amount > balance)
+            "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent."
+        else null
         limitError(chain, from?.id, amount)?.let { message = it; return }
         val destAddress = accounts.firstOrNull { it.chain == dest }?.address
         if (destAddress == null) { message = "No ${dest.label} address in this wallet"; return }
@@ -571,7 +585,7 @@ class WalletViewModel(
                 if (viaNear || (viaSwapKit && from == null)) nearLossCheck(q) // coin to coin: compare the payout with the amount sent at the app's own prices
                 q to (if (viaNear || viaSwapKit) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
-                .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo }
+                .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo; bridgeShortfall = shortfall }
                 .onFailure { e ->
                     // For a 0x route the wallet cannot sign yet, Copy hands over 0x's raw reply (public data) so the route can be examined.
                     copyPayload = (e as? com.example.wallet.chain.ZeroXNoAcrossRoute)?.let { (it.message ?: "") + "\n\n" + it.raw }
@@ -618,7 +632,7 @@ class WalletViewModel(
         return ComboPlan(to, preview, previewAsset)
     }
 
-    fun cancelBridge() { pendingBridge = null; pendingCombo = null }
+    fun cancelBridge() { pendingBridge = null; pendingCombo = null; bridgeShortfall = null }
 
     /** Stops showing a CCTP transfer (for example one that was already claimed elsewhere). Does not touch any funds. */
     fun dismissCctp(id: String) {
@@ -705,6 +719,7 @@ class WalletViewModel(
 
     fun confirmBridge(activity: FragmentActivity) {
         val q = pendingBridge ?: return
+        bridgeShortfall?.let { message = "$it Nothing was sent."; return }
         val combo = pendingCombo
         pendingBridge = null
         pendingCombo = null

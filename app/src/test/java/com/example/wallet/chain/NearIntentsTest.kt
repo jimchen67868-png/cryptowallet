@@ -368,4 +368,14 @@ class NearIntentsTest {
         assertEquals(25.0, NearGuard.MAX_USD, 0.0)
         assertTrue(NearGuard.MAX_LOSS_PERCENT in 5.0..30.0)
     }
+
+    @Test fun tooLow_isShownInWholeCoins() {
+        val raw = "NEAR Intents: HTTP 400: {\"message\":\"Amount is too low for bridge, try at least 11735627\",\"path\":\"/v0/quote\"}"
+        assertEquals("NEAR Intents needs at least 0.11735627 LTC for this pair. Try a larger amount.", NearGuard.tooLowText(raw, "LTC", 8))
+        assertEquals("NEAR Intents needs at least 11.735627 TRX for this pair. Try a larger amount.", NearGuard.tooLowText(raw, "TRX", 6))
+        assertEquals("NEAR Intents needs at least 0.011735627 SOL for this pair. Try a larger amount.", NearGuard.tooLowText(raw, "SOL", 9))
+        assertNull(NearGuard.tooLowText("NEAR Intents: no quote returned", "LTC", 8))
+        assertNull(NearGuard.tooLowText("Amount is too low", "LTC", 8))
+        assertNull(NearGuard.tooLowText(null, "LTC", 8))
+    }
 }

@@ -548,6 +548,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
             title = { Text(if (vm.network == Network.MAINNET) "Confirm MAINNET swap" else "Confirm swap") },
             text = {
                 Text(
+                    (vm.swapShortfall?.let { "$it\n\n" } ?: "") +
                     "Swap ${q.amountIn.plain()} ${q.from.symbol} for about ${q.expectedOut.plain()} ${q.to.symbol}\n\n" +
                         "PRICING DETAILS\n" +
                         PricingDetails.asText(
@@ -564,7 +565,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
                         "\nThis cannot be undone."
                 )
             },
-            confirmButton = { TextButton(onClick = { vm.confirmSwap(activity) }) { Text("Swap") } },
+            confirmButton = { TextButton(onClick = { vm.confirmSwap(activity) }, enabled = vm.swapShortfall == null) { Text("Swap") } },
             dismissButton = { TextButton(onClick = vm::cancelSwap) { Text("Cancel") } }
         )
     }
@@ -726,6 +727,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
             title = { Text("Confirm bridge") },
             text = {
                 Text(
+                    (vm.bridgeShortfall?.let { "$it\n\n" } ?: "") +
                     "Send ${q.amountIn.plain()} $symbol on ${q.chain.label} to ${q.destChain.label}\n\n" +
                         "You receive about ${q.amountOut.plain()} ${q.outSymbol} on ${q.destChain.label}\n" +
                         (q.destAddress?.let { "Arrives at your own address: $it\n" } ?: "") +
@@ -760,7 +762,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                         else "\nIf the transfer is not filled in time, it is refunded to you on ${q.chain.label}. This cannot be undone.")
                 )
             },
-            confirmButton = { TextButton(onClick = { vm.confirmBridge(activity) }) { Text("Bridge") } },
+            confirmButton = { TextButton(onClick = { vm.confirmBridge(activity) }, enabled = vm.bridgeShortfall == null) { Text("Bridge") } },
             dismissButton = {
                 Row {
                     if (q.payload != null) TextButton(onClick = vm::dryRunBridge, enabled = !vm.sending) { Text("Dry run") }

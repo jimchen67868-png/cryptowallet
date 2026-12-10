@@ -133,6 +133,18 @@ object NearGuard {
         return null
     }
 
+    /**
+     * NEAR's "Amount is too low for bridge, try at least 11735627" gives the minimum in the smallest unit of the coin you send. Returns the
+     * same message in whole coins (using the sent coin's decimals), or null if [message] is not that error.
+     */
+    fun tooLowText(message: String?, symbol: String, decimals: Int): String? {
+        val m = message ?: return null
+        if (!m.contains("too low", ignoreCase = true)) return null
+        val n = Regex("at least (\\d+)").find(m)?.groupValues?.get(1)?.toBigIntegerOrNull() ?: return null
+        val v = BigDecimal(n).movePointLeft(decimals).stripTrailingZeros().toPlainString()
+        return "NEAR Intents needs at least $v $symbol for this pair. Try a larger amount."
+    }
+
     fun friendly(raw: String?): String {
         val m = raw.orEmpty()
         return if (m.isBlank()) "NEAR Intents did not answer" else "NEAR Intents: ${m.take(220)}"
@@ -204,7 +216,11 @@ class NearIntentsRoute(
         val o = NearAssets.find(list, from) ?: throw IllegalStateException("NEAR Intents does not list ${from.symbol} on ${from.label}")
         val d = NearAssets.find(list, dest) ?: throw IllegalStateException("NEAR Intents does not list ${dest.symbol} on ${dest.label}")
         val e = NearExpect(o.assetId, d.assetId, amountRaw, destAddress, userAddress)
-        val q = call(true, e)
+        val q = try {
+            call(true, e)
+        } catch (ex: IllegalStateException) {
+            throw IllegalStateException(NearGuard.tooLowText(ex.message, from.symbol, o.decimals) ?: ex.message ?: "NEAR Intents did not answer")
+        }
         NearGuard.validate(q, e, wet = false, validDeposit = isValid, userAddress = userAddress, nowSec = clockSec())?.let { throw IllegalStateException(it) }
         return NearPlan(from, dest, o.assetId, d.assetId, d.symbol, amountRaw, q.amountOut, q.minAmountOut, d.decimals, destAddress, userAddress, clockSec(), q.timeEstimateSec, q.amountInUsd, q.amountOutUsd)
     }
