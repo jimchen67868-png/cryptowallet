@@ -34,7 +34,8 @@ class PrivateKeyExportTest {
             "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727",
             Wif.hex64(com.example.wallet.chain.EvmKeys.credentials(seed).ecKeyPair.privateKey)
         )
-        assertEquals("0x9858EfFD232B4033E47d90003D41EC34EcaEda94", com.example.wallet.chain.EvmKeys.credentials(seed).address)
+        // web3j gives the address in lower case (no checksum capitals)
+        assertEquals("0x9858effd232b4033e47d90003d41ec34ecaeda94", com.example.wallet.chain.EvmKeys.credentials(seed).address.lowercase())
     }
 
     @Test fun bitcoin_wif_isTheBip84VectorKey() {
@@ -45,10 +46,8 @@ class PrivateKeyExportTest {
     @Test fun bitcoinTestnet_and_litecoin_useTheirOwnVersionBytes() {
         val tbtc = BitcoinProvider(apiBase = "https://example.test", hrp = "tb", coinType = 1, explorerTxUrl = "https://example.test/tx/")
         assertEquals("cTGhosGriPpuGA586jemcuH9pE9spwUmneMBmYYzrQEbY92DJrbo", tbtc.exportPrivateKey(seed)!!.key)
-        val ltc = BitcoinProvider(
-            apiBase = "https://example.test", hrp = "ltc", coinType = 2, p2pkhVersion = 0x30, p2shVersion = 0x32,
-            explorerTxUrl = "https://example.test/tx/", chain = Chain.LTC
-        )
+        // the app's own Litecoin mainnet provider (a hand-built one with hrp "ltc" would count as a testnet unless isTestnet = false is given)
+        val ltc = BitcoinProvider.litecoin()
         assertEquals("T5ZCYhLqXu6EJKk2nhjvwsaLH357CisixhLGWpKXEiqWTUtzte6o", ltc.exportPrivateKey(seed)!!.key)
     }
 

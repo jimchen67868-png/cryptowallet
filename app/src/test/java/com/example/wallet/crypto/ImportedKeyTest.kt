@@ -39,7 +39,7 @@ class ImportedKeyTest {
         refused("", "Paste")
         refused("0".repeat(64), "not a valid private key")
         refused("f".repeat(64), "not a valid private key")
-        refused("0".repeat(63), "cannot read".let { "not a private key this wallet can read" })
+        refused("0".repeat(63), "not a private key this wallet can read")
         refused("1111", "not a private key this wallet can read")
     }
 
