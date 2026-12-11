@@ -85,6 +85,7 @@ sealed interface Screen {
     object ShowBackup : Screen
     object ConfirmBackup : Screen
     object Import : Screen
+    object ImportKey : Screen
     object Locked : Screen
     object Home : Screen
     data class Receive(val chain: Chain) : Screen
@@ -95,6 +96,8 @@ sealed interface Screen {
     object NetworkSettings : Screen
     object MainnetWarning : Screen
 }
+
+private const val NO_PHRASE = "This wallet was imported from a private key, so it has no recovery phrase. Use \"Show private keys\" instead."
 
 /** Why an encrypted backup file is being opened: just look at the phrase, or restore a wallet from it. */
 enum class OpenPurpose { VIEW, IMPORT }
@@ -112,12 +115,25 @@ class WalletViewModel(
     var screen by mutableStateOf<Screen>(if (repo.hasWallet()) Screen.Locked else Screen.Welcome)
         private set
 
+    /** The wallets on this device (public facts only: name, kind) and which one is open. */
+    var wallets by mutableStateOf(repo.wallets())
+        private set
+    var activeWalletId by mutableStateOf(
+        settings.activeWalletId?.takeIf { id -> repo.wallets().any { it.id == id } } ?: repo.wallets().firstOrNull()?.id ?: ""
+    )
+        private set
+    /** True while the welcome/create/import pages are used to ADD a wallet to a device that already has one. */
+    var addingWallet by mutableStateOf(false)
+        private set
+    val activeWallet: com.example.wallet.data.WalletEntry? get() = wallets.firstOrNull { it.id == activeWalletId }
+
     /** Circle CCTP burns that still have to be claimed on the destination network (mainnet only). */
     var cctpPending by mutableStateOf<List<com.example.wallet.chain.CctpPending>>(emptyList())
         private set
 
     private fun reloadCctp() {
-        cctpPending = if (isTestnet) emptyList() else cctpStore.all().filter { it.claimTx == null }
+        // only this wallet's: a claim is paid to one wallet's address and must not be offered to another
+        cctpPending = if (isTestnet) emptyList() else cctpStore.all().filter { p -> p.claimTx == null && accounts.any { it.address.equals(p.recipient, ignoreCase = true) } }
     }
 
     /** What the snackbar's Copy button copies instead of the message itself, when there is more to hand over (see requestBridgeQuote). */
@@ -176,7 +192,18 @@ class WalletViewModel(
         message = "Something went wrong (${e::class.java.simpleName}): ${e.message.orEmpty().take(160)}"
     }
 
-    val providers: List<ChainProvider> get() = providersFor(network)
+    /** The networks the open wallet has an account on: all of them for a recovery phrase; for an imported key only the networks of its curve. */
+    val providers: List<ChainProvider> get() = providersFor(network).filter { chainAllowed(it.chain) }
+
+    private fun chainAllowed(chain: Chain): Boolean {
+        val w = activeWallet ?: return true
+        if (w.kind != com.example.wallet.data.WalletKind.KEY) return true
+        return when (w.curve) {
+            "ed25519" -> chain == Chain.SOL
+            "secp256k1" -> chain != Chain.SOL
+            else -> true
+        }
+    }
 
     val isTestnet: Boolean get() = providers.any { it.isTestnet }
 
@@ -186,7 +213,7 @@ class WalletViewModel(
     val canGoBack: Boolean
         get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge ||
             screen == Screen.NetworkSettings || screen == Screen.MainnetWarning ||
-            screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import
+            screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import || screen == Screen.ImportKey
 
     fun clearMessage() { message = null; copyPayload = null }
     fun goTo(s: Screen) { screen = s }
@@ -197,6 +224,7 @@ class WalletViewModel(
             Screen.ConfirmBackup -> Screen.ShowBackup
             Screen.NetworkSettings -> Screen.Home
             Screen.MainnetWarning -> Screen.NetworkSettings
+            Screen.ImportKey -> Screen.Import
             else -> { pendingWords = emptyList(); Screen.Welcome }
         }
     }
@@ -220,7 +248,11 @@ class WalletViewModel(
         com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
         viewModelScope.launch(guard) {
             val words: List<String> = if (fromSavedWallet) {
-                runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled. No file was written."; return@launch }
+                when (val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull()) {
+                    null -> { message = "Authentication cancelled. No file was written."; return@launch }
+                    is com.example.wallet.data.WalletSecret.Key -> { secret.key.fill(0); message = NO_PHRASE; return@launch }
+                    is com.example.wallet.data.WalletSecret.Phrase -> secret.words
+                }
             } else pendingWords
             if (words.isEmpty()) { message = "No recovery phrase to save."; return@launch }
             val bytes = runCatching { withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.wallet.crypto.SeedBackup.encrypt(words, passphrase) } }
@@ -269,8 +301,8 @@ class WalletViewModel(
     /** Shows the private key of every account on the current networks, after the fingerprint. */
     fun showPrivateKeys(activity: FragmentActivity) {
         viewModelScope.launch(guard) {
-            val words = runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
-            val s = SeedGenerator.toSeed(words)
+            val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
+            val s = seedOf(secret)
             try {
                 shownKeys = providers.mapNotNull { p -> p.exportPrivateKey(s)?.let { KeyRow(p.chain, p.deriveAddress(s), it.format, it.key) } }
             } finally {
@@ -282,8 +314,11 @@ class WalletViewModel(
     /** Shows the saved wallet's phrase after the fingerprint. */
     fun showSavedPhrase(activity: FragmentActivity) {
         viewModelScope.launch(guard) {
-            val words = runCatching { repo.unlockMnemonic(activity) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
-            shownPhrase = words
+            when (val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull()) {
+                null -> message = "Authentication cancelled."
+                is com.example.wallet.data.WalletSecret.Key -> { secret.key.fill(0); message = NO_PHRASE }
+                is com.example.wallet.data.WalletSecret.Phrase -> shownPhrase = secret.words
+            }
         }
     }
 
@@ -318,8 +353,8 @@ class WalletViewModel(
             if (purpose == OpenPurpose.VIEW) {
                 shownPhrase = words
             } else {
-                val saved = runCatching { repo.importWallet(activity, words.joinToString(" ")) }.getOrNull()
-                if (saved == null) message = "Authentication cancelled." else startSession(saved)
+                val entry = runCatching { repo.addPhraseWallet(activity, words) }.getOrNull()
+                if (entry == null) message = "Authentication cancelled." else activate(entry, com.example.wallet.data.WalletSecret.Phrase(words))
             }
         }
     }
@@ -334,9 +369,10 @@ class WalletViewModel(
         if (!ok) { message = "Those words don't match. Check your backup."; return }
         viewModelScope.launch(guard) {
             val words = pendingWords
-            if (runCatching { repo.saveWallet(activity, words) }.getOrDefault(false)) {
+            val entry = runCatching { repo.addPhraseWallet(activity, words) }.getOrNull()
+            if (entry != null) {
                 pendingWords = emptyList()
-                startSession(words)
+                activate(entry, com.example.wallet.data.WalletSecret.Phrase(words))
             } else {
                 message = "Could not save the wallet securely."
             }
@@ -346,20 +382,92 @@ class WalletViewModel(
     // ---- import / unlock / reset ----
     fun importWallet(activity: FragmentActivity, phrase: String) {
         viewModelScope.launch(guard) {
-            val words = runCatching { repo.importWallet(activity, phrase) }.getOrNull()
-            if (words == null) message = "Invalid phrase or authentication cancelled."
-            else startSession(words)
+            val imported = runCatching { repo.importPhrase(activity, phrase) }.getOrNull()
+            if (imported == null) message = "Invalid phrase or authentication cancelled."
+            else activate(imported.first, com.example.wallet.data.WalletSecret.Phrase(imported.second))
+        }
+    }
+
+    /** Makes a wallet from one private key (hex, Bitcoin or Litecoin WIF, or Solana). Nothing about the key is kept in the message or the log. */
+    fun importPrivateKey(activity: FragmentActivity, text: String) {
+        val parsed = try { com.example.wallet.crypto.ImportedKey.parse(text) } catch (e: IllegalArgumentException) { message = e.message ?: "Not a valid private key."; return }
+        viewModelScope.launch(guard) {
+            val entry = runCatching { repo.addKeyWallet(activity, parsed) }.getOrNull()
+            if (entry == null) { parsed.key.fill(0); message = "Could not save the wallet. Authentication cancelled?"; return@launch }
+            activate(entry, com.example.wallet.data.WalletSecret.Key(parsed.curve, parsed.key))
+            message = "Wallet imported from ${parsed.description}. It has no recovery phrase: keep the private key safe. " +
+                "Bitcoin and Litecoin use this key's native SegWit address (bc1... / ltc1...); coins at its older 1... or 3... addresses are not shown or spendable here."
         }
     }
 
     fun unlock(activity: FragmentActivity) {
         viewModelScope.launch(guard) {
-            val words = runCatching { repo.unlockMnemonic(activity) }.getOrElse {
+            val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrElse {
                 message = "Could not unlock. If your device security changed, reset and restore with your phrase."
                 return@launch
             }
-            if (words == null) message = "Authentication cancelled." else startSession(words)
+            if (secret == null) message = "Authentication cancelled." else startSession(secret)
         }
+    }
+
+    // ---- several wallets ----
+
+    /** Opens another wallet on this device: asks for the fingerprint first, then replaces the open session. */
+    fun switchWallet(activity: FragmentActivity, id: String) {
+        if (id == activeWalletId || wallets.none { it.id == id }) return
+        viewModelScope.launch(guard) {
+            val secret = runCatching { repo.unlock(activity, id) }.getOrNull() ?: run { message = "Authentication cancelled."; return@launch }
+            endSessionForSwitch()
+            activeWalletId = id
+            settings.activeWalletId = id
+            startSession(secret)
+        }
+    }
+
+    /** The welcome / create / import pages, to add one more wallet. The open wallet is locked first. */
+    fun startAddWallet() {
+        endSessionForSwitch()
+        addingWallet = true
+        pendingWords = emptyList()
+        screen = Screen.Welcome
+    }
+
+    fun cancelAddWallet() {
+        addingWallet = false
+        pendingWords = emptyList()
+        screen = if (repo.hasWallet()) Screen.Locked else Screen.Welcome
+    }
+
+    fun renameWallet(id: String, name: String) {
+        val clean = com.example.wallet.data.WalletIndex.cleanName(name)
+        if (clean.isEmpty()) { message = "Give the wallet a name."; return }
+        repo.rename(id, clean)
+        wallets = repo.wallets()
+    }
+
+    /** Removes a wallet that is NOT open, after the fingerprint. Its funds are untouched, but it can only be opened again from its phrase or key. */
+    fun removeWallet(activity: FragmentActivity, id: String) {
+        if (id == activeWalletId) { message = "Open another wallet first, then remove this one."; return }
+        viewModelScope.launch(guard) {
+            val ok = runCatching { repo.remove(activity, id) }.getOrDefault(false)
+            wallets = repo.wallets()
+            message = if (ok) "Wallet removed from this device." else "Authentication cancelled. Nothing was removed."
+        }
+    }
+
+    private fun endSessionForSwitch() {
+        lock(force = true)
+        returnScreen = null
+        settings.rememberScreen(null)
+    }
+
+    /** A wallet was just created or imported: it becomes the open one. */
+    private fun activate(entry: com.example.wallet.data.WalletEntry, secret: com.example.wallet.data.WalletSecret) {
+        wallets = repo.wallets()
+        activeWalletId = entry.id
+        settings.activeWalletId = entry.id
+        addingWallet = false
+        startSession(secret)
     }
 
     fun resetWallet() {
@@ -367,12 +475,21 @@ class WalletViewModel(
         returnScreen = null
         settings.rememberScreen(null)
         repo.wipe()
+        wallets = emptyList()
+        activeWalletId = ""
+        settings.activeWalletId = null
+        addingWallet = false
         screen = Screen.Welcome
     }
 
     // ---- session ----
-    private fun startSession(words: List<String>) {
-        val s = SeedGenerator.toSeed(words)
+    private fun seedOf(secret: com.example.wallet.data.WalletSecret): ByteArray = when (secret) {
+        is com.example.wallet.data.WalletSecret.Phrase -> SeedGenerator.toSeed(secret.words)
+        is com.example.wallet.data.WalletSecret.Key -> com.example.wallet.crypto.ImportedKey.seedFor(secret.curve, secret.key).also { secret.key.fill(0) }
+    }
+
+    private fun startSession(secret: com.example.wallet.data.WalletSecret) {
+        val s = seedOf(secret)
         seed = s
         runCatching {
             accounts = providers.map { Account(it.chain, it.deriveAddress(s)) }
@@ -573,7 +690,9 @@ class WalletViewModel(
         if (isTestnet) TestnetRoutes.candidateAssets(from, chain, dest)
         else BridgeSwapLogic.candidateAssets(from, routeOf(chain), routeOf(dest))
 
-    private fun visibleJobs(): List<BridgeSwapJob> = coordinator.jobs().filter { it.testnet == isTestnet }
+    private fun visibleJobs(): List<BridgeSwapJob> = coordinator.jobs().filter {
+        it.testnet == isTestnet && it.walletId.ifEmpty { com.example.wallet.data.WalletIndex.LEGACY_ID } == activeWalletId
+    }
 
     private fun routeOf(chain: Chain) = AcrossRoutes.MAINNET.first { it.chain == chain }
 
@@ -896,7 +1015,8 @@ class WalletViewModel(
                         previewInRaw = combo.preview.amountInRaw,
                         previewOutRaw = combo.preview.expectedOutRaw,
                         testnet = isTestnet,
-                        trackingId = it.trackingId
+                        trackingId = it.trackingId,
+                        walletId = activeWalletId
                     )
                     coordinator.start(job)
                     bridgeJobs = visibleJobs()

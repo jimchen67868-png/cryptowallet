@@ -90,6 +90,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 Screen.ShowBackup -> BackupScreen(vm, activity)
                 Screen.ConfirmBackup -> ConfirmBackupScreen(vm, activity)
                 Screen.Import -> ImportScreen(vm, activity)
+                Screen.ImportKey -> ImportKeyScreen(vm, activity)
                 Screen.Locked -> LockedScreen(vm, activity)
                 Screen.Home -> HomeScreen(vm, activity)
                 is Screen.Receive -> ReceiveScreen(vm, s.chain)
@@ -125,6 +126,7 @@ private fun WelcomeScreen(vm: WalletViewModel) {
         OutlinedButton(onClick = { vm.goTo(Screen.Import) }, modifier = Modifier.fillMaxWidth()) {
             Text("Import with recovery phrase")
         }
+        if (vm.addingWallet) TextButton(onClick = vm::cancelAddWallet) { Text("Cancel") }
     }
 }
 
@@ -343,6 +345,7 @@ private fun ImportScreen(vm: WalletViewModel, activity: FragmentActivity) {
             vm.startOpenBackupFile(OpenPurpose.VIEW)
             (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
         }, modifier = Modifier.fillMaxWidth()) { Text("View the phrase in a backup file (no import)") }
+        OutlinedButton(onClick = { vm.goTo(Screen.ImportKey) }, modifier = Modifier.fillMaxWidth()) { Text("Import a private key instead") }
         TextButton(onClick = vm::back) { Text("Back") }
     }
 }
@@ -363,7 +366,7 @@ private fun LockedScreen(vm: WalletViewModel, activity: FragmentActivity) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("Reset wallet?") },
-            text = { Text("This removes the wallet from this device. You will need your recovery phrase to restore it.") },
+            text = { Text("This removes ALL wallets from this device. You will need each wallet's recovery phrase or private key to restore it.") },
             confirmButton = { TextButton(onClick = { confirmReset = false; vm.resetWallet() }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
         )
@@ -373,9 +376,13 @@ private fun LockedScreen(vm: WalletViewModel, activity: FragmentActivity) {
 @Composable
 private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var addTokenFor by remember { mutableStateOf<Chain?>(null) }
+    var showWallets by remember { mutableStateOf(false) }
+    if (showWallets) WalletsDialog(vm, activity) { showWallets = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Portfolio", style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick = { showWallets = true }) {
+                Text((vm.activeWallet?.name ?: "Portfolio") + " \u25BE", style = MaterialTheme.typography.headlineSmall)
+            }
             Row {
                 TextButton(onClick = vm::refreshBalances) { Text("Refresh") }
                 BackupFileButton(vm, activity, fromSavedWallet = true, compact = true)
@@ -1231,4 +1238,93 @@ private fun CrashDialog() {
             }) { Text("Dismiss") }
         }
     )
+}
+
+/** All wallets on this device: tap one to open it (fingerprint), rename, remove one that is not open, or add another. */
+@Composable
+private fun WalletsDialog(vm: WalletViewModel, activity: FragmentActivity, onDismiss: () -> Unit) {
+    var renaming by remember { mutableStateOf<com.example.wallet.data.WalletEntry?>(null) }
+    var removing by remember { mutableStateOf<com.example.wallet.data.WalletEntry?>(null) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Wallets") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                vm.wallets.forEach { w ->
+                    val open = w.id == vm.activeWalletId
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onDismiss(); vm.switchWallet(activity, w.id) }, modifier = Modifier.weight(1f)) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text((if (open) "\u2713 " else "") + w.name)
+                                Text(
+                                    if (w.kind == com.example.wallet.data.WalletKind.KEY) "Imported private key" else "Recovery phrase",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        TextButton(onClick = { newName = w.name; renaming = w }) { Text("Rename") }
+                        if (!open) TextButton(onClick = { removing = w }) { Text("Remove") }
+                    }
+                }
+                Text(
+                    "Opening another wallet asks for your fingerprint. A wallet imported from a private key has no recovery phrase and only some networks.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDismiss(); vm.startAddWallet() }) { Text("Add wallet") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+    renaming?.let { w ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename wallet") },
+            text = { OutlinedTextField(value = newName, onValueChange = { newName = it.take(com.example.wallet.data.WalletIndex.MAX_NAME) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = { vm.renameWallet(w.id, newName); renaming = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } }
+        )
+    }
+    removing?.let { w ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove \"${w.name}\"?") },
+            text = {
+                Text(
+                    "This removes the wallet from this device. Its funds are not touched, but you can only open it again with its " +
+                        (if (w.kind == com.example.wallet.data.WalletKind.KEY) "private key" else "recovery phrase") +
+                        ". Only remove it if you have that written down."
+                )
+            },
+            confirmButton = { TextButton(onClick = { removing = null; onDismiss(); vm.removeWallet(activity, w.id) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+/** Import one private key as a new wallet. The key is hidden while typing and never shown again except through "Show private keys". */
+@Composable
+private fun ImportKeyScreen(vm: WalletViewModel, activity: FragmentActivity) {
+    var key by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Import a private key", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Accepted: 64 hex characters (Ethereum, Tron and the other EVM networks), a Bitcoin or Litecoin key in WIF form, or a Solana key (Base58). " +
+                "The wallet will have no recovery phrase. Never import a key someone else sent you or typed into a website.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            "A hex or WIF key gives this wallet addresses on Ethereum, Base, Arbitrum, Polygon, BNB Chain, Tron, Bitcoin and Litecoin (not Solana). " +
+                "Bitcoin and Litecoin use the key's native SegWit address (bc1... / ltc1...): coins held at its older 1... or 3... addresses are not shown or spendable here. " +
+                "A Solana key gives a Solana wallet only.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            value = key, onValueChange = { key = it }, label = { Text("Private key") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+        )
+        Button(onClick = { val k = key; key = ""; vm.importPrivateKey(activity, k) }, modifier = Modifier.fillMaxWidth()) { Text("Import") }
+        TextButton(onClick = vm::back) { Text("Back") }
+    }
 }

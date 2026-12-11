@@ -12,12 +12,22 @@ object Hd {
 
     /** BIP-32 secp256k1 derivation (BTC, ETH). Use `44 or Hd.H` for hardened indices. */
     fun secp256k1(seed: ByteArray, vararg path: Int): Bip32ECKeyPair {
+        if (ImportedKey.isImported(seed)) {
+            // an imported key IS the account key; there is nothing to derive
+            if (ImportedKey.curveOf(seed) != ImportedKey.Curve.SECP256K1) throw UnsupportedOperationException("This wallet's key does not work on this network")
+            val k = ImportedKey.keyOf(seed)
+            try { return Bip32ECKeyPair.create(k, ByteArray(32)) } finally { k.fill(0) }
+        }
         val master = Bip32ECKeyPair.generateKeyPair(seed)
         return Bip32ECKeyPair.deriveKeyPair(master, path)
     }
 
     /** SLIP-0010 ed25519 derivation (Solana). All indices are treated as hardened. */
     fun ed25519PrivateKey(seed: ByteArray, vararg path: Int): ByteArray {
+        if (ImportedKey.isImported(seed)) {
+            if (ImportedKey.curveOf(seed) != ImportedKey.Curve.ED25519) throw UnsupportedOperationException("This wallet's key does not work on this network")
+            return ImportedKey.keyOf(seed)
+        }
         var i = hmacSha512("ed25519 seed".toByteArray(), seed)
         var key = i.copyOfRange(0, 32)
         var chain = i.copyOfRange(32, 64)

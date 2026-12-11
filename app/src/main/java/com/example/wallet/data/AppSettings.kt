@@ -32,7 +32,13 @@ class AppSettings(context: Context) {
         e.apply()
     }
 
+    /** Which wallet was open last (an id, not a secret). */
+    var activeWalletId: String?
+        get() = prefs.getString(KEY_ACTIVE_WALLET, null)
+        set(value) { prefs.edit().apply { if (value == null) remove(KEY_ACTIVE_WALLET) else putString(KEY_ACTIVE_WALLET, value) }.apply() }
+
     private companion object {
+        const val KEY_ACTIVE_WALLET = "active_wallet"
         const val KEY_NETWORK = "network"
         const val KEY_SCREEN = "last_screen"
         const val KEY_SCREEN_AT = "last_screen_at"

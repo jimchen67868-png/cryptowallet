@@ -51,6 +51,14 @@ class BridgeSwapTest {
         stage = stage, arrivedAsset = arrived
     )
 
+    @Test fun codec_keepsWhichWalletStartedTheJob() {
+        val j = job().copy(walletId = "ab12cd")
+        assertEquals("ab12cd", BridgeSwapJobCodec.fromJson(BridgeSwapJobCodec.toJson(j))!!.walletId)
+        // a job saved before there could be several wallets has no wallet entry and reads back as ""
+        val old = BridgeSwapJobCodec.toJson(job()); old.remove("wallet")
+        assertEquals("", BridgeSwapJobCodec.fromJson(old)!!.walletId)
+    }
+
     // ---- which assets can arrive ----
 
     @Test fun candidates_nativeEthToEthGasChainWatchesEthAndWeth() {

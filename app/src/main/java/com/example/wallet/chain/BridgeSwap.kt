@@ -51,7 +51,9 @@ data class BridgeSwapJob(
     /** A job made on the test networks: only shown and watched while the app is on testnet. */
     val testnet: Boolean = false,
     /** What to follow the bridge by when it is not the deposit hash (Relay's requestId). */
-    val trackingId: String? = null
+    val trackingId: String? = null,
+    /** The wallet that started it ("" = the wallet that existed before there could be several). Only that wallet shows and finishes the job. */
+    val walletId: String = ""
 )
 
 object BridgeSwapLogic {
@@ -208,6 +210,7 @@ object BridgeSwapJobCodec {
         .put("swapTx", j.swapTxId ?: JSONObject.NULL)
         .put("testnet", j.testnet)
         .put("trackingId", j.trackingId ?: JSONObject.NULL)
+        .put("wallet", j.walletId)
 
     /** Null for anything malformed: a corrupt record is dropped rather than half-trusted. */
     fun fromJson(o: JSONObject): BridgeSwapJob? = try {
@@ -230,7 +233,8 @@ object BridgeSwapJobCodec {
             arrivedAsset = if (o.isNull("arrived")) null else asset(o.getJSONObject("arrived")),
             swapTxId = if (o.isNull("swapTx")) null else o.getString("swapTx"),
             testnet = o.optBoolean("testnet", false),
-            trackingId = if (o.isNull("trackingId")) null else o.optString("trackingId").ifBlank { null }
+            trackingId = if (o.isNull("trackingId")) null else o.optString("trackingId").ifBlank { null },
+            walletId = o.optString("wallet", "")
         )
     } catch (e: Exception) {
         null
