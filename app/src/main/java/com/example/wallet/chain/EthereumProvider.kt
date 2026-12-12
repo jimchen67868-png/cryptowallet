@@ -837,13 +837,17 @@ class EthereumProvider(
 
     override fun swapKitDestinations(): List<Chain> =
         if (isTestnet || swapKit?.isConfigured != true) emptyList()
-        else (swapKit.destinationsFrom(chain) + swapKit.nativeDestinationsFrom(chain)).distinct()
+        else (swapKit.destinationsFrom(chain) + swapKit.nativeDestinationsFrom(chain) + swapKit.usdtDestinationsFrom(chain)).distinct()
 
     override fun swapKitSupports(from: SwapAsset?, dest: Chain): Boolean {
         val r = swapKit ?: return false
         if (isTestnet || !r.isConfigured) return false
-        return if (from == null || from.id == null) r.supports(chain, true, dest)
-        else from.id.equals(SwapKitAssets.usdc(chain), ignoreCase = true) && r.supports(chain, false, dest)
+        return when {
+            from == null || from.id == null -> r.supports(chain, SwapKitKind.NATIVE, dest)
+            from.id.equals(SwapKitAssets.usdc(chain), ignoreCase = true) -> r.supports(chain, SwapKitKind.USDC, dest)
+            from.id.equals(SwapKitAssets.usdt(chain), ignoreCase = true) -> r.supports(chain, SwapKitKind.USDT, dest)
+            else -> false
+        }
     }
 
     override suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =

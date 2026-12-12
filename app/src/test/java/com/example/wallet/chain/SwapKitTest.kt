@@ -322,4 +322,91 @@ class SwapKitTest {
         assertEquals(BigInteger.ZERO, q.feeRaw); assertEquals("BTC", q.outSymbol); assertEquals(8, q.outDecimals); assertEquals(18, q.decimals)
         assertFalse(q.note!!.contains("USDC contract")); assertFalse(q.note!!.contains("Binance-bridged"))
     }
+
+    // ---- USDT, BNB Chain to Tron. The reply below is a VERBATIM capture of 2026-12-12 (bnb-tron-swap.json, 10 USDT); only meta.assets (token pictures) is removed. ----
+
+    private val tronAddr = "TMiqUjtR6fkbDVVE4Qq3G9GEYqKyw22zqg"
+    private val bscUsdt = "0x55d398326f99059fF775485246999027B3197955"
+    private val tenE18u = BigInteger.TEN.pow(19)
+    private val usdtNow = Instant.parse("2026-12-12T05:24:00Z").epochSecond
+    private val usdtFixture = """{"sellAsset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","sellAmount":"10","buyAsset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t","expectedBuyAmount":"8.801192","expectedBuyAmountMaxSlippage":"8.71318","fees":[{"type":"affiliate","amount":"0","amountBps":0,"asset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","chain":"NEAR","protocol":"NEAR"},{"type":"service","amount":"0.001","amountBps":1,"asset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","chain":"NEAR","protocol":"NEAR"},{"type":"outbound","amount":"1.187977","asset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t","chain":"TRON","protocol":"NEAR"},{"type":"inbound","amount":"0.00000355","asset":"BSC.BNB","chain":"BSC","protocol":"NEAR"}],"routeId":"727fe989-cf66-4a95-8803-2b95fa3dea32","providers":["NEAR"],"expiration":"1797054826","estimatedTime":{"inbound":0.45,"swap":88.55,"outbound":3,"total":92},"totalSlippageBps":-1198.58788,"legs":[{"provider":"NEAR","sellAsset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","sellAmount":"10","buyAsset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t","buyAmount":"8.801192","buyAmountMaxSlippage":"8.71318","fees":[{"type":"affiliate","amount":"0","amountBps":0,"asset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","chain":"NEAR","protocol":"NEAR"},{"type":"service","amount":"0.001","amountBps":1,"asset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","chain":"NEAR","protocol":"NEAR"},{"type":"outbound","amount":"1.187977","asset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t","chain":"TRON","protocol":"NEAR"},{"type":"inbound","amount":"0.00000355","asset":"BSC.BNB","chain":"BSC","protocol":"NEAR"}]}],"warnings":[{"code":"outputBelowPublishedFloor","display":"Refreshed output 8.801192 is below the 9.266796 published at quote time; this swap's minimum is now 8.71318. Request a fresh quote for a higher minimum.","tooltip":"This swap will deliver less than the minimum published when the route was quoted. Proceeding because slippageSetting is 'WARNING'; request a fresh quote for an achievable minimum."}],"txHint":"simpleTransfer","sourceAddress":"0xA3A0FcCdF214159cE35d4A0066Bb32fe10733D67","destinationAddress":"TMiqUjtR6fkbDVVE4Qq3G9GEYqKyw22zqg","targetAddress":"0xA7ae8d831842346A7afFe7A3268B92CFD82Aa3A6","inboundAddress":"0xA7ae8d831842346A7afFe7A3268B92CFD82Aa3A6","txType":"EVM","tx":{"to":"0x55d398326f99059fF775485246999027B3197955","from":"0xA3A0FcCdF214159cE35d4A0066Bb32fe10733D67","gas":"0x186a0","gasPrice":"0x2faf080","value":"0x0","data":"0xa9059cbb000000000000000000000000a7ae8d831842346a7affe7a3268b92cfd82aa3a60000000000000000000000000000000000000000000000008ac7230489e80000"},"meta":{"tags":["RECOMMENDED","FASTEST","CHEAPEST"],"quoteType":"EXACT_INPUT","priceImpact":-0.119859,"affiliate":"notconfig.near","affiliateFee":"0","txType":"EVM","near":{"destinationAddress":"TMiqUjtR6fkbDVVE4Qq3G9GEYqKyw22zqg","sellAsset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","buyAsset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t","sourceAddress":"0xA3A0FcCdF214159cE35d4A0066Bb32fe10733D67","sellAmount":"10","affiliateFees":{"nearId":"notconfig.near","feeBps":0},"slippage":1},"providerDepositChannelId":"f2ca30ff-45d3-427b-bf7e-5fcd63204a8c","depositChannelExpiration":1797314026,"isFastQuote":false,"isRefreshed":true,"nearSignedQuote":{"correlationId":"fe41c532-8f4d-46f4-a58a-306f640ca43c","timestamp":"2026-12-12T05:23:45.943Z","signature":"ed25519:2msw9tRZinuBJDQqU9T13dDD6UUp3hfVGWK8jAaFgBaz1mRyNf1RrTMtnT9krrGAyZtWEFWMvFNXcH5kPhT3uVxV","quoteRequest":{"dry":false,"depositMode":"SIMPLE","swapType":"EXACT_INPUT","slippageTolerance":100,"originAsset":"nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near","depositType":"ORIGIN_CHAIN","destinationAsset":"nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near","amount":"10000000000000000000","refundTo":"0xA3A0FcCdF214159cE35d4A0066Bb32fe10733D67","refundType":"ORIGIN_CHAIN","recipient":"TMiqUjtR6fkbDVVE4Qq3G9GEYqKyw22zqg","recipientType":"DESTINATION_CHAIN","deadline":"2026-12-12T05:53:46.000Z","confidentiality":"public","referral":"swapkit","quoteWaitingTimeMs":0,"appFees":[{"recipient":"notconfig.near","fee":0},{"recipient":"dde5bb6ba7cee1b4343211a31b4ee3809fac0ca13b38a398c8ec401df658ccdc","fee":1}],"insured":false},"quote":{"amountIn":"10000000000000000000","amountInFormatted":"10.0","amountInUsd":"9.995940000000","minAmountIn":"10000000000000000000","amountOut":"8801192","amountOutFormatted":"8.801192","amountOutUsd":"8.797618716048","minAmountOut":"8713180","timeEstimate":92,"refundFee":"10004061651181410","withdrawFee":"1187977","deadline":"2026-12-15T05:53:46.000Z","timeWhenInactive":"2026-12-15T05:53:46.000Z","depositAddress":"0xA7ae8d831842346A7afFe7A3268B92CFD82Aa3A6"}}},"swapId":"1f41cbee-b547-41e0-9f11-7a4690ba661f","createdAt":"2026-12-12T05:23:46.675Z","quoteCreatedAt":"2026-12-12T05:23:45.180Z"}"""
+    private fun usdtPlan(out: Long = 8_801_192L, usdt: Boolean = true) =
+        SwapKitPlan(Chain.BNB, Chain.TRX, tenE18u, BigInteger.valueOf(out), BigInteger.valueOf(8_713_180L), tronAddr, me, "727fe989-cf66-4a95-8803-2b95fa3dea32", usdtNow, 92, usdt = usdt)
+    private fun usdtVerdict(j: JSONObject, p: SwapKitPlan = usdtPlan()) = SwapKitGuard.checkSwap(j, p, me, usdtNow, valid)
+
+    @Test fun usdt_realCapturedReply_passes() = assertNull(usdtVerdict(JSONObject(usdtFixture)))
+
+    @Test fun usdt_theRealReplyWasBelowItsFirstEstimate_soTheStaleQuoteIsRefused_andTheLiveFiguresAreUsed() {
+        val j = JSONObject(usdtFixture)
+        // the first quote said 9.266796; the reply (the figure the service stands behind) is 8.801192, 5% lower
+        assertTrue(usdtVerdict(j, usdtPlan(out = 9_266_796L))!!.contains("price moved"))
+        val (out, min) = SwapKitGuard.refreshed(j, Chain.BNB, Chain.TRX, SwapKitKind.USDT)!!
+        assertEquals(BigInteger.valueOf(8_801_192L), out); assertEquals(BigInteger.valueOf(8_713_180L), min)
+    }
+
+    @Test fun usdt_refine_returnsTheLivePlanAndTheDeposit() {
+        val sent = mutableListOf<String>()
+        val route = SwapKitRoute(client(mapOf("/v3/swap" to usdtFixture), sent)) { usdtNow }
+        val (refined, deposit) = route.refine(usdtPlan(out = 9_266_796L), valid)
+        assertEquals(BigInteger.valueOf(8_801_192L), refined.amountOut); assertEquals(BigInteger.valueOf(8_713_180L), refined.minOut)
+        assertEquals("0xA7ae8d831842346A7afFe7A3268B92CFD82Aa3A6", deposit); assertTrue(refined.usdt)
+        assertTrue(JSONObject(sent.single()).getBoolean("includeAttestation"))
+        // and the refined plan is what a later send is checked against
+        assertEquals(deposit, route.prepareDeposit(refined, valid))
+    }
+
+    @Test fun usdt_aTronAddressMustMatchExactly() {
+        val top = JSONObject(usdtFixture); top.put("destinationAddress", tronAddr.lowercase())
+        assertTrue(usdtVerdict(top)!!.contains("different address than yours"))
+        val inner = JSONObject(usdtFixture); inner.getJSONObject("meta").getJSONObject("nearSignedQuote").getJSONObject("quoteRequest").put("recipient", tronAddr.replace('M', 'm'))
+        assertTrue(usdtVerdict(inner)!!.contains("different address than yours"))
+        assertTrue(SwapKitAssets.sameAddress(Chain.BNB, "0xABCDEF", "0xabcdef")); assertFalse(SwapKitAssets.sameAddress(Chain.TRX, "TAbc", "Tabc"))
+    }
+
+    @Test fun usdt_tamperedReplies_areRefused() {
+        val a = JSONObject(usdtFixture); a.getJSONObject("tx").put("to", deposit); assertTrue(usdtVerdict(a)!!.contains("USDT contract"))
+        val b = JSONObject(usdtFixture); val t = b.getJSONObject("tx"); t.put("data", t.getString("data").dropLast(16) + "8ac7230489e80001")
+        assertTrue(usdtVerdict(b)!!.contains("different amount"))
+        val c = JSONObject(usdtFixture); c.getJSONObject("meta").getJSONObject("nearSignedQuote").getJSONObject("quoteRequest").put("refundTo", deposit)
+        assertTrue(usdtVerdict(c)!!.contains("refund"))
+        val d = JSONObject(usdtFixture); d.getJSONObject("meta").getJSONObject("nearSignedQuote").getJSONObject("quoteRequest").put("destinationAsset", "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near")
+        assertTrue(usdtVerdict(d)!!.contains("different assets"))
+        // the same reply is not a USDC route
+        assertTrue(usdtVerdict(JSONObject(usdtFixture), usdtPlan(usdt = false))!!.contains("different assets"))
+    }
+
+    @Test fun usdt_pairSupport_andAssetNames() {
+        val r = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" })
+        assertTrue(r.supports(Chain.BNB, SwapKitKind.USDT, Chain.TRX))
+        assertFalse("Tron to BNB Chain had no route", r.supports(Chain.TRX, SwapKitKind.USDT, Chain.BNB))
+        assertFalse(r.supports(Chain.ETH, SwapKitKind.USDT, Chain.TRX)); assertFalse(r.supports(Chain.BNB, SwapKitKind.USDT, Chain.ETH))
+        assertEquals(listOf(Chain.TRX), r.usdtDestinationsFrom(Chain.BNB)); assertTrue(r.usdtDestinationsFrom(Chain.TRX).isEmpty() && r.usdtDestinationsFrom(Chain.ETH).isEmpty())
+        assertEquals("BSC.USDT-$bscUsdt", SwapKitAssets.asset(Chain.BNB, SwapKitKind.USDT))
+        assertEquals("TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", SwapKitAssets.asset(Chain.TRX, SwapKitKind.USDT))
+        assertEquals("nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near", SwapKitAssets.nepId(Chain.BNB, SwapKitKind.USDT))
+        assertEquals("nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near", SwapKitAssets.nepId(Chain.TRX, SwapKitKind.USDT))
+        assertEquals(18, SwapKitAssets.decimals(Chain.BNB, SwapKitKind.USDT)); assertEquals(6, SwapKitAssets.decimals(Chain.TRX, SwapKitKind.USDT))
+        assertTrue(com.example.wallet.data.EvmTokens.BNB.any { it.address.equals(bscUsdt, ignoreCase = true) && it.decimals == 18 && it.symbol == "USDT" })
+        assertEquals(SwapKitKind.USDT, usdtPlan().kind); assertEquals(SwapKitKind.USDC, usdtPlan(usdt = false).kind)
+    }
+
+    @Test fun usdt_planAsksForTheTokens() {
+        val sent = mutableListOf<String>()
+        val route = JSONObject("""{"sellAsset":"BSC.USDT-0x55d398326f99059fF775485246999027B3197955","sellAmount":"10","buyAsset":"TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+"expectedBuyAmount":"9.266796","expectedBuyAmountMaxSlippage":"9.17","routeId":"727fe989-cf66-4a95-8803-2b95fa3dea32","providers":["NEAR"],"legs":[{"provider":"NEAR"}],
+"warnings":[],"txHint":"simpleTransfer","estimatedTime":{"total":92}}""")
+        val plan = SwapKitRoute(client(mapOf("/v3/quote" to JSONObject().put("routes", JSONArray().put(route)).toString()), sent)) { usdtNow }
+            .plan(Chain.BNB, Chain.TRX, me, tronAddr, tenE18u, usdt = true)
+        val req = JSONObject(sent.single())
+        assertEquals("BSC.USDT-$bscUsdt", req.getString("sellAsset")); assertEquals("TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", req.getString("buyAsset"))
+        assertEquals("10", req.getString("sellAmount")); assertEquals(tronAddr, req.getString("destinationAddress"))
+        assertEquals(BigInteger.valueOf(9_266_796L), plan.amountOut); assertTrue(plan.usdt)
+    }
+
+    @Test fun usdt_quoteShowsFeeInTheSentTokensUnits_andNamesTheBridgedToken() {
+        val q = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" }).toBridgeQuote(usdtPlan(), SwapAsset(bscUsdt, "USDT", 18), java.math.BigDecimal.ZERO)
+        assertEquals("USDT", q.outSymbol); assertEquals(18, q.decimals); assertEquals(6, q.outDecimals)
+        assertEquals(tenE18u.subtract(BigInteger.valueOf(8_801_192L).multiply(BigInteger.TEN.pow(12))), q.feeRaw)
+        assertTrue(q.note!!.contains("USDT contract")); assertTrue(q.note!!.contains("Binance-bridged token (Binance-Peg), not Tether"))
+    }
 }

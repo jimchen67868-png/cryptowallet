@@ -59,11 +59,14 @@ class SwapKitProxyClient(
     }
 }
 
+/** What is being sent: the network's own coin, or one of the two stablecoins. */
+enum class SwapKitKind(val label: String) { NATIVE("coin"), USDC("USDC"), USDT("USDT") }
+
 /**
- * The assets whose SwapKit and 1Click names were captured (2026-12-09). Contracts are pinned in the exact (checksummed) spelling used in
- * those requests, because SwapKit's asset names may be case-sensitive; [Cctp.usdc] holds lower case. The 1Click ids are copied as
- * captured, NOT built from a pattern: Polygon's and BNB Chain's USDC end in ".omdep.near", the others in ".omft.near", and Bitcoin's
- * native id is in another format ("1cs_v1:btc:native:coin").
+ * The assets whose SwapKit and 1Click names were captured (2026-12-09 and 2026-12-12). Contracts are pinned in the exact (checksummed) spelling used
+ * in those requests, because SwapKit's asset names may be case-sensitive; [Cctp.usdc] holds lower case. The 1Click ids are copied as captured, NOT
+ * built from a pattern: Polygon's and BNB Chain's tokens end in ".omdep.near", the others in ".omft.near", and Bitcoin's native id is in another
+ * format ("1cs_v1:btc:native:coin"). USDT: only BNB Chain USDT to Tron USDT was captured (Tron to BNB Chain had no route).
  */
 object SwapKitAssets {
     private val prefix = mapOf(Chain.ETH to "ETH", Chain.BASE to "BASE", Chain.ARB to "ARB", Chain.POL to "POL", Chain.BNB to "BSC")
@@ -82,6 +85,14 @@ object SwapKitAssets {
         Chain.POL to "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near",
         Chain.BNB to "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near"
     )
+    // USDT (captured: bnb-tron 10 USDT). BNB Chain's is Binance-Peg BSC-USD with 18 decimals; Tron's is the TRC-20 USDT with 6.
+    private val usdtPrefix = mapOf(Chain.BNB to "BSC", Chain.TRX to "TRON")
+    private val usdtContract = mapOf(Chain.BNB to "0x55d398326f99059fF775485246999027B3197955", Chain.TRX to "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+    private val usdtNep = mapOf(
+        Chain.BNB to "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near",
+        Chain.TRX to "nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near"
+    )
+    private val usdtSenders = listOf(Chain.BNB)
     // native coins (captured: eth-btc 0.007 ETH, bnb-eth 0.05 BNB); a native coin can be sent from ETH and BNB, received on ETH, BNB and BTC
     private val nativeAsset = mapOf(Chain.ETH to "ETH.ETH", Chain.BNB to "BSC.BNB", Chain.BTC to "BTC.BTC")
     private val nativeNep = mapOf(Chain.ETH to "nep141:eth.omft.near", Chain.BNB to "nep141:bnb.omdep.near", Chain.BTC to "1cs_v1:btc:native:coin")
@@ -90,26 +101,62 @@ object SwapKitAssets {
 
     val chains: List<Chain> get() = prefix.keys.toList()
     val nativeReceivers: List<Chain> get() = nativeAsset.keys.toList()
+    val usdtReceivers: List<Chain> get() = usdtContract.keys.toList()
 
     fun usdc(chain: Chain): String? = contract[chain]
-    fun asset(chain: Chain, native: Boolean = false): String? =
-        if (native) nativeAsset[chain] else usdc(chain)?.let { "${prefix[chain]}.USDC-$it" }
-    fun nepId(chain: Chain, native: Boolean = false): String? = if (native) nativeNep[chain] else nep[chain]
-    /** BNB Chain's USDC has 18 decimals (captured: 10 USDC = "10000000000000000000"); the other USDCs have 6; Bitcoin has 8. */
-    fun decimals(chain: Chain, native: Boolean = false): Int =
-        if (native) nativeDecimals[chain] ?: 18 else if (chain == Chain.BNB) 18 else 6
+    fun usdt(chain: Chain): String? = usdtContract[chain]
+
+    /** The token's contract (or Tron address) for a stablecoin kind; null for the native coin. */
+    fun token(chain: Chain, kind: SwapKitKind): String? = when (kind) { SwapKitKind.USDC -> usdc(chain); SwapKitKind.USDT -> usdt(chain); SwapKitKind.NATIVE -> null }
+
+    fun asset(chain: Chain, kind: SwapKitKind): String? = when (kind) {
+        SwapKitKind.NATIVE -> nativeAsset[chain]
+        SwapKitKind.USDC -> usdc(chain)?.let { "${prefix[chain]}.USDC-$it" }
+        SwapKitKind.USDT -> usdt(chain)?.let { "${usdtPrefix[chain]}.USDT-$it" }
+    }
+    fun asset(chain: Chain, native: Boolean = false): String? = asset(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
+
+    fun nepId(chain: Chain, kind: SwapKitKind): String? = when (kind) { SwapKitKind.NATIVE -> nativeNep[chain]; SwapKitKind.USDC -> nep[chain]; SwapKitKind.USDT -> usdtNep[chain] }
+    fun nepId(chain: Chain, native: Boolean = false): String? = nepId(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
+
+    /** BNB Chain's USDC and USDT have 18 decimals (captured: 10 USDT = "10000000000000000000"); the other stablecoins 6; Bitcoin 8. */
+    fun decimals(chain: Chain, kind: SwapKitKind): Int = when (kind) {
+        SwapKitKind.NATIVE -> nativeDecimals[chain] ?: 18
+        else -> if (chain == Chain.BNB) 18 else 6
+    }
+    fun decimals(chain: Chain, native: Boolean = false): Int = decimals(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
+
     fun involvesBridgedToken(a: Chain, b: Chain): Boolean = a == Chain.BNB || b == Chain.BNB
 
-    fun canSend(chain: Chain, native: Boolean): Boolean = if (native) chain in nativeSenders else usdc(chain) != null
-    fun canReceive(chain: Chain, native: Boolean): Boolean = if (native) chain in nativeAsset else usdc(chain) != null
+    fun canSend(chain: Chain, kind: SwapKitKind): Boolean = when (kind) {
+        SwapKitKind.NATIVE -> chain in nativeSenders
+        SwapKitKind.USDC -> usdc(chain) != null
+        SwapKitKind.USDT -> chain in usdtSenders
+    }
+    fun canSend(chain: Chain, native: Boolean): Boolean = canSend(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
+
+    fun canReceive(chain: Chain, kind: SwapKitKind): Boolean = when (kind) {
+        SwapKitKind.NATIVE -> chain in nativeAsset
+        SwapKitKind.USDC -> usdc(chain) != null
+        SwapKitKind.USDT -> usdt(chain) != null
+    }
+    fun canReceive(chain: Chain, native: Boolean): Boolean = canReceive(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
+
+    /** Addresses on EVM networks are compared without regard to capitals; a Tron address is case-sensitive Base58 and must match exactly. */
+    fun sameAddress(chain: Chain, a: String, b: String): Boolean =
+        a.isNotEmpty() && if (chain == Chain.TRX) a == b else a.equals(b, ignoreCase = true)
 }
 
 class SwapKitPlan(
     val from: Chain, val dest: Chain, val amountIn: BigInteger, val amountOut: BigInteger, val minOut: BigInteger,
     val recipient: String, val refundTo: String, val routeId: String, val quotedAtSec: Long, val etaSec: Long,
-    /** true: the native coin of [from] is sent to the native coin of [dest]; false: USDC to USDC. */
-    val native: Boolean = false
-)
+    /** true: the native coin of [from] is sent to the native coin of [dest]; false: a stablecoin to the same stablecoin. */
+    val native: Boolean = false,
+    /** with [native] false: true = USDT, false = USDC. */
+    val usdt: Boolean = false
+) {
+    val kind: SwapKitKind get() = if (native) SwapKitKind.NATIVE else if (usdt) SwapKitKind.USDT else SwapKitKind.USDC
+}
 
 object SwapKitGuard {
     const val MAX_USD = NearGuard.MAX_USD
@@ -128,29 +175,31 @@ object SwapKitGuard {
         return p.length() == 1 && p.optString(0) == "NEAR"
     }
 
+    private fun kindOf(native: Boolean, usdt: Boolean) = if (native) SwapKitKind.NATIVE else if (usdt) SwapKitKind.USDT else SwapKitKind.USDC
+
     /** The route if it is a NEAR-only, plain-transfer route for exactly this pair and amount with a sane minimum; otherwise null. */
-    fun parseRoute(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false): Route? =
-        examine(r, from, dest, amountIn, native).first
+    fun parseRoute(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false, usdt: Boolean = false): Route? =
+        examine(r, from, dest, amountIn, kindOf(native, usdt)).first
 
     /** Why [parseRoute] refuses this route (short, safe to show), or null if it accepts it. */
-    fun rejectReason(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false): String? =
-        examine(r, from, dest, amountIn, native).second
+    fun rejectReason(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean = false, usdt: Boolean = false): String? =
+        examine(r, from, dest, amountIn, kindOf(native, usdt)).second
 
     fun providerNames(r: JSONObject): String {
         val p = r.optJSONArray("providers") ?: return "unknown"
         return (0 until p.length()).joinToString("+") { p.optString(it) }.ifBlank { "unknown" }.take(40)
     }
 
-    private fun examine(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, native: Boolean): Pair<Route?, String?> {
+    private fun examine(r: JSONObject, from: Chain, dest: Chain, amountIn: BigInteger, kind: SwapKitKind): Pair<Route?, String?> {
         fun no(why: String): Pair<Route?, String?> = null to why
         if (!onlyNear(r)) return no("not a NEAR-only route")
         val legs = r.optJSONArray("legs") ?: return no("no legs")
         if (legs.length() != 1 || legs.optJSONObject(0)?.optString("provider") != "NEAR") return no("more than one leg")
-        if (!same(r.str("sellAsset"), SwapKitAssets.asset(from, native) ?: return no("unsupported sell asset"))) return no("different sell asset")
-        if (!same(r.str("buyAsset"), SwapKitAssets.asset(dest, native) ?: return no("unsupported buy asset"))) return no("different buy asset")
-        if (amt(r.str("sellAmount"), SwapKitAssets.decimals(from, native)) != amountIn) return no("different sell amount")
-        val out = amt(r.str("expectedBuyAmount"), SwapKitAssets.decimals(dest, native)) ?: return no("unreadable output amount")
-        val min = amt(r.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest, native)) ?: return no("unreadable minimum")
+        if (!same(r.str("sellAsset"), SwapKitAssets.asset(from, kind) ?: return no("unsupported sell asset"))) return no("different sell asset")
+        if (!same(r.str("buyAsset"), SwapKitAssets.asset(dest, kind) ?: return no("unsupported buy asset"))) return no("different buy asset")
+        if (amt(r.str("sellAmount"), SwapKitAssets.decimals(from, kind)) != amountIn) return no("different sell amount")
+        val out = amt(r.str("expectedBuyAmount"), SwapKitAssets.decimals(dest, kind)) ?: return no("unreadable output amount")
+        val min = amt(r.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest, kind)) ?: return no("unreadable minimum")
         if (out.signum() <= 0 || min.signum() <= 0 || min > out) return no("inconsistent output")
         if (min.multiply(BigInteger.valueOf(100)) < out.multiply(BigInteger.valueOf(95))) return no("minimum too far below output")
         if (r.str("txHint") != "simpleTransfer") return no("not a plain transfer")
@@ -160,21 +209,30 @@ object SwapKitGuard {
         return Route(id, out, min, r.optJSONObject("estimatedTime")?.optDouble("total", 0.0)?.toLong() ?: 0L) to null
     }
 
+    /** The output and minimum the service now stands behind, read from a /v3/swap reply (they can differ from the first quote, e.g. by a Tron withdrawal fee). */
+    fun refreshed(j: JSONObject, from: Chain, dest: Chain, kind: SwapKitKind): Pair<BigInteger, BigInteger>? {
+        val out = amt(j.str("expectedBuyAmount"), SwapKitAssets.decimals(dest, kind)) ?: return null
+        val min = amt(j.str("expectedBuyAmountMaxSlippage"), SwapKitAssets.decimals(dest, kind)) ?: return null
+        return if (out.signum() > 0 && min.signum() > 0) out to min else null
+    }
+
     /** Null if the /v3/swap reply may be used, otherwise the reason it may not. Every comparison below is against a real captured reply. */
     fun checkSwap(j: JSONObject, p: SwapKitPlan, user: String, nowSec: Long, validDeposit: (String) -> Boolean): String? {
-        val native = p.native
-        val contract: String? = if (native) null else SwapKitAssets.usdc(p.from)
+        val kind = p.kind
+        val native = kind == SwapKitKind.NATIVE
+        val contract: String? = SwapKitAssets.token(p.from, kind)
         if (!native && contract == null) return "This pair is not supported"
+        val label = kind.label
         val raw = p.amountIn.toString()
-        val df = SwapKitAssets.decimals(p.from, native)
-        val dt = SwapKitAssets.decimals(p.dest, native)
+        val df = SwapKitAssets.decimals(p.from, kind)
+        val dt = SwapKitAssets.decimals(p.dest, kind)
         if (j.str("routeId") != p.routeId) return "SwapKit answered for a different route"
         if (j.str("txType") != "EVM") return "SwapKit's transaction is not a plain EVM transaction"
         if (!onlyNear(j)) return "SwapKit's route is not a NEAR-only route"
-        if (!same(j.str("sellAsset"), SwapKitAssets.asset(p.from, native) ?: "") || !same(j.str("buyAsset"), SwapKitAssets.asset(p.dest, native) ?: "")) return "SwapKit's reply is for different assets than you asked for"
+        if (!same(j.str("sellAsset"), SwapKitAssets.asset(p.from, kind) ?: "") || !same(j.str("buyAsset"), SwapKitAssets.asset(p.dest, kind) ?: "")) return "SwapKit's reply is for different assets than you asked for"
         if (amt(j.str("sellAmount"), df) != p.amountIn) return "SwapKit's reply is for a different amount than you asked for"
-        if (!same(j.str("sourceAddress"), user)) return "SwapKit's reply names a different sender than your address"
-        if (!same(j.str("destinationAddress"), p.recipient)) return "SwapKit's reply would pay a different address than yours"
+        if (!SwapKitAssets.sameAddress(p.from, j.str("sourceAddress"), user)) return "SwapKit's reply names a different sender than your address"
+        if (!SwapKitAssets.sameAddress(p.dest, j.str("destinationAddress"), p.recipient)) return "SwapKit's reply would pay a different address than yours"
         val out = amt(j.str("expectedBuyAmount"), dt) ?: return "SwapKit's reply has no usable output amount"
         val min = amt(j.str("expectedBuyAmountMaxSlippage"), dt) ?: return "SwapKit's reply has no usable minimum"
         if (out.signum() <= 0 || min.signum() <= 0 || min > out) return "SwapKit's quoted output is inconsistent"
@@ -186,7 +244,7 @@ object SwapKitGuard {
         if (!validDeposit(deposit)) return "The deposit address is not a valid address on ${p.from.label}"
         if (same(deposit, user)) return "The deposit address is your own address, which makes no sense for a swap"
         if (contract != null && same(deposit, contract)) return "The deposit address is the token's own contract, which would lose the funds"
-        if (same(deposit, p.recipient)) return "The deposit address is your destination address, which makes no sense for a swap"
+        if (SwapKitAssets.sameAddress(p.dest, deposit, p.recipient)) return "The deposit address is your destination address, which makes no sense for a swap"
 
         val tx = j.optJSONObject("tx") ?: return "SwapKit returned no transaction to check"
         val value = runCatching { BigInteger(tx.str("value").removePrefix("0x").ifEmpty { "0" }, 16) }.getOrNull() ?: return "SwapKit's transaction value is unreadable"
@@ -198,10 +256,10 @@ object SwapKitGuard {
             val d = tx.str("data")
             if (d != "" && d != "0x") return "SwapKit's transaction carries extra data"
         } else {
-            if (!same(tx.str("to"), contract!!)) return "SwapKit's transaction does not go to the ${p.from.label} USDC contract"
+            if (!same(tx.str("to"), contract!!)) return "SwapKit's transaction does not go to the ${p.from.label} $label contract"
             if (value.signum() != 0) return "SwapKit's transaction would also send ${p.from.symbol}"
             val data = tx.str("data").lowercase()
-            if (data.length != 138 || !data.startsWith(TRANSFER) || !data.drop(2).all { it in '0'..'9' || it in 'a'..'f' }) return "SwapKit's transaction is not a plain USDC transfer"
+            if (data.length != 138 || !data.startsWith(TRANSFER) || !data.drop(2).all { it in '0'..'9' || it in 'a'..'f' }) return "SwapKit's transaction is not a plain $label transfer"
             if (data.substring(10, 34) != "0".repeat(24)) return "SwapKit's transaction has a malformed recipient"
             if (!same("0x" + data.substring(34, 74), deposit)) return "SwapKit's transaction pays an address other than the deposit address"
             if (BigInteger(data.substring(74, 138), 16) != p.amountIn) return "SwapKit's transaction sends a different amount than you asked for"
@@ -212,10 +270,10 @@ object SwapKitGuard {
         val q = nsq.optJSONObject("quote") ?: return "SwapKit's NEAR quote has no quote to check"
         if (rq.optBoolean("dry", false)) return "SwapKit's NEAR quote is only a preview"
         if (rq.str("swapType") != "EXACT_INPUT" || rq.str("depositType") != "ORIGIN_CHAIN" || rq.str("refundType") != "ORIGIN_CHAIN" || rq.str("recipientType") != "DESTINATION_CHAIN") return "SwapKit's NEAR quote has an unexpected shape"
-        if (rq.str("originAsset") != SwapKitAssets.nepId(p.from, native) || rq.str("destinationAsset") != SwapKitAssets.nepId(p.dest, native)) return "SwapKit's NEAR quote is for different assets"
+        if (rq.str("originAsset") != SwapKitAssets.nepId(p.from, kind) || rq.str("destinationAsset") != SwapKitAssets.nepId(p.dest, kind)) return "SwapKit's NEAR quote is for different assets"
         if (rq.str("amount") != raw || q.str("amountIn") != raw) return "SwapKit's NEAR quote is for a different amount"
-        if (!same(rq.str("recipient"), p.recipient)) return "SwapKit's NEAR quote would pay a different address than yours"
-        if (!same(rq.str("refundTo"), user)) return "SwapKit's NEAR quote would refund to a different address than yours"
+        if (!SwapKitAssets.sameAddress(p.dest, rq.str("recipient"), p.recipient)) return "SwapKit's NEAR quote would pay a different address than yours"
+        if (!SwapKitAssets.sameAddress(p.from, rq.str("refundTo"), user)) return "SwapKit's NEAR quote would refund to a different address than yours"
         if (!same(q.str("depositAddress"), deposit)) return "SwapKit's NEAR quote names a different deposit address"
         val nout = q.str("amountOut").toBigIntegerOrNull() ?: return "SwapKit's NEAR quote has no usable output"
         if (nout != out) return "SwapKit's NEAR quote and route disagree on the output"
@@ -253,14 +311,22 @@ class SwapKitRoute(
     fun nativeDestinationsFrom(chain: Chain): List<Chain> =
         if (SwapKitAssets.canSend(chain, true)) SwapKitAssets.nativeReceivers.filter { it != chain } else emptyList()
 
-    fun supports(from: Chain, native: Boolean, dest: Chain): Boolean =
-        from != dest && SwapKitAssets.canSend(from, native) && SwapKitAssets.canReceive(dest, native)
+    /** USDT destinations (captured: BNB Chain USDT to Tron USDT only). */
+    fun usdtDestinationsFrom(chain: Chain): List<Chain> =
+        if (SwapKitAssets.canSend(chain, SwapKitKind.USDT)) SwapKitAssets.usdtReceivers.filter { it != chain } else emptyList()
 
-    fun plan(from: Chain, dest: Chain, user: String, destAddress: String, amountIn: BigInteger, native: Boolean = false): SwapKitPlan {
-        require(supports(from, native, dest)) { "${from.label} can't be swapped to ${dest.label} through SwapKit" }
+    fun supports(from: Chain, native: Boolean, dest: Chain, usdt: Boolean = false): Boolean =
+        supports(from, if (native) SwapKitKind.NATIVE else if (usdt) SwapKitKind.USDT else SwapKitKind.USDC, dest)
+
+    fun supports(from: Chain, kind: SwapKitKind, dest: Chain): Boolean =
+        from != dest && SwapKitAssets.canSend(from, kind) && SwapKitAssets.canReceive(dest, kind)
+
+    fun plan(from: Chain, dest: Chain, user: String, destAddress: String, amountIn: BigInteger, native: Boolean = false, usdt: Boolean = false): SwapKitPlan {
+        val kind = if (native) SwapKitKind.NATIVE else if (usdt) SwapKitKind.USDT else SwapKitKind.USDC
+        require(supports(from, kind, dest)) { "${from.label} can't be swapped to ${dest.label} through SwapKit" }
         val body = JSONObject()
-            .put("sellAsset", SwapKitAssets.asset(from, native)).put("buyAsset", SwapKitAssets.asset(dest, native))
-            .put("sellAmount", BigDecimal(amountIn).movePointLeft(SwapKitAssets.decimals(from, native)).stripTrailingZeros().toPlainString())
+            .put("sellAsset", SwapKitAssets.asset(from, kind)).put("buyAsset", SwapKitAssets.asset(dest, kind))
+            .put("sellAmount", BigDecimal(amountIn).movePointLeft(SwapKitAssets.decimals(from, kind)).stripTrailingZeros().toPlainString())
             .put("sourceAddress", user).put("destinationAddress", destAddress).put("slippage", 1)
         val resp = try { client.post("/v3/quote", body) } catch (e: IOException) { throw IllegalStateException(e.message ?: "SwapKit did not answer") }
         val routes = resp.optJSONArray("routes")
@@ -269,8 +335,8 @@ class SwapKitRoute(
         val seen = mutableListOf<String>()
         for (i in 0 until routes.length()) {
             val obj = routes.optJSONObject(i) ?: continue
-            val r = SwapKitGuard.parseRoute(obj, from, dest, amountIn, native)
-            if (r == null) { seen += SwapKitGuard.providerNames(obj) + ": " + SwapKitGuard.rejectReason(obj, from, dest, amountIn, native); continue }
+            val r = SwapKitGuard.parseRoute(obj, from, dest, amountIn, native, usdt)
+            if (r == null) { seen += SwapKitGuard.providerNames(obj) + ": " + SwapKitGuard.rejectReason(obj, from, dest, amountIn, native, usdt); continue }
             if (best == null || r.amountOut > best.amountOut) best = r
         }
         val b = best ?: throw IllegalStateException(
@@ -278,7 +344,22 @@ class SwapKitRoute(
                 "Very small amounts are often not served, so try a larger one. " +
                 (if (seen.isEmpty()) "SwapKit returned no routes." else "SwapKit returned: " + seen.joinToString("; ").take(300))
         )
-        return SwapKitPlan(from, dest, amountIn, b.amountOut, b.minOut, destAddress, user, b.routeId, clockSec(), b.etaSec, native)
+        return SwapKitPlan(from, dest, amountIn, b.amountOut, b.minOut, destAddress, user, b.routeId, clockSec(), b.etaSec, native, usdt)
+    }
+
+    /**
+     * Asks the service for the live route now and returns the plan with the figures it stands behind, plus the checked deposit address. They can
+     * differ from the first quote (captured: a Tron withdrawal fee turned 9.27 into 8.80 USDT), and the person should see the real ones. Every
+     * check of [SwapKitGuard.checkSwap] applies to that reply. Builds and sends nothing.
+     */
+    fun refine(plan: SwapKitPlan, isValid: (String) -> Boolean): Pair<SwapKitPlan, String> {
+        val body = JSONObject().put("routeId", plan.routeId).put("sourceAddress", plan.refundTo).put("destinationAddress", plan.recipient)
+            .put("disableBalanceCheck", true).put("includeAttestation", true)
+        val resp = try { client.post("/v3/swap", body) } catch (e: IOException) { throw IllegalStateException(e.message ?: "SwapKit did not answer") }
+        val (out, min) = SwapKitGuard.refreshed(resp, plan.from, plan.dest, plan.kind) ?: throw IllegalStateException("SwapKit's reply has no usable output amount")
+        val refined = SwapKitPlan(plan.from, plan.dest, plan.amountIn, out, min, plan.recipient, plan.refundTo, plan.routeId, clockSec(), plan.etaSec, plan.native, plan.usdt)
+        SwapKitGuard.checkSwap(resp, refined, plan.refundTo, clockSec(), isValid)?.let { throw IllegalStateException(it) }
+        return refined to resp.optString("targetAddress")
     }
 
     /** Asks for the live route and returns the checked deposit address. Builds and sends nothing. */
@@ -294,40 +375,53 @@ class SwapKitRoute(
 
     suspend fun quote(p: ChainProvider, userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         withContext(Dispatchers.IO) {
-            val native = from.id == null
-            require(native || SwapKitAssets.usdc(p.chain)?.equals(from.id, ignoreCase = true) == true) { "Only the USDC on this list, or the native coin, can be sent through SwapKit" }
-            require(supports(p.chain, native, dest)) { "${p.chain.label} can't be swapped to ${dest.label} through SwapKit" }
-            val dec = SwapKitAssets.decimals(p.chain, native)
+            val kind = when {
+                from.id == null -> SwapKitKind.NATIVE
+                SwapKitAssets.usdc(p.chain)?.equals(from.id, ignoreCase = true) == true -> SwapKitKind.USDC
+                SwapKitAssets.usdt(p.chain)?.equals(from.id, ignoreCase = true) == true -> SwapKitKind.USDT
+                else -> throw IllegalArgumentException("Only the USDC or USDT on this list, or the native coin, can be sent through SwapKit")
+            }
+            require(supports(p.chain, kind, dest)) { "${p.chain.label} can't be swapped to ${dest.label} through SwapKit" }
+            val dec = SwapKitAssets.decimals(p.chain, kind)
             val raw = try { amount.movePointRight(dec).toBigIntegerExact() } catch (e: ArithmeticException) { throw IllegalArgumentException("At most $dec decimal places are allowed") }
             require(raw.signum() > 0) { "Invalid amount" }
-            val plan = plan(p.chain, dest, userAddress, destAddress, raw, native)
+            val first = plan(p.chain, dest, userAddress, destAddress, raw, kind == SwapKitKind.NATIVE, kind == SwapKitKind.USDT)
+            // the figures shown are the ones the service stands behind now, not the first estimate
+            val plan = refine(first, p::isValidAddress).first
             val fee = runCatching {
-                if (native) p.estimateFee(userAddress, userAddress, amount)
+                if (kind == SwapKitKind.NATIVE) p.estimateFee(userAddress, userAddress, amount)
                 else p.estimateTokenFee(userAddress, TokenBalance(from.id!!, from.symbol, BigDecimal.ZERO, from.decimals), userAddress, amount)
             }.getOrNull() ?: BigDecimal.ZERO
-            toBridgeQuote(plan, if (native) SwapAsset(null, p.chain.symbol, dec) else SwapAsset(from.id, "USDC", dec), fee)
+            toBridgeQuote(plan, if (kind == SwapKitKind.NATIVE) SwapAsset(null, p.chain.symbol, dec) else SwapAsset(from.id, kind.label, dec), fee)
         }
 
     fun toBridgeQuote(plan: SwapKitPlan, from: SwapAsset, networkFee: BigDecimal): BridgeQuote {
-        val native = plan.native
-        val df = SwapKitAssets.decimals(plan.from, native)
-        val dt = SwapKitAssets.decimals(plan.dest, native)
-        // USDC to USDC: the fee is the difference, shown in the sent token's units (the payout may have other decimals).
+        val kind = plan.kind
+        val native = kind == SwapKitKind.NATIVE
+        val df = SwapKitAssets.decimals(plan.from, kind)
+        val dt = SwapKitAssets.decimals(plan.dest, kind)
+        // Stablecoin to the same stablecoin: the fee is the difference, shown in the sent token's units (the payout may have other decimals).
         // Coin to coin the two sides are different assets, so no fee figure is invented; the rate is the service's.
         val feeRaw = if (native) BigInteger.ZERO
         else plan.amountIn.subtract(BigDecimal(plan.amountOut).movePointLeft(dt).movePointRight(df).toBigInteger()).max(BigInteger.ZERO)
-        val bridged = if (!native && SwapKitAssets.involvesBridgedToken(plan.from, plan.dest))
-            "BNB Chain's USDC is a Binance-bridged token (Binance-Peg), not Circle's native USDC: this route also relies on Binance's peg. " else ""
-        val what = if (native) "${plan.from.symbol}" else "USDC"
+        val bridged = when {
+            native -> ""
+            kind == SwapKitKind.USDC && SwapKitAssets.involvesBridgedToken(plan.from, plan.dest) ->
+                "BNB Chain's USDC is a Binance-bridged token (Binance-Peg), not Circle's native USDC: this route also relies on Binance's peg. "
+            kind == SwapKitKind.USDT && plan.from == Chain.BNB ->
+                "BNB Chain's USDT is a Binance-bridged token (Binance-Peg), not Tether's own: this route also relies on Binance's peg. "
+            else -> ""
+        }
+        val what = if (native) plan.from.symbol else kind.label
         return BridgeQuote(
             chain = plan.from, destChain = plan.dest, from = from, amountInRaw = plan.amountIn, amountOutRaw = plan.amountOut,
-            feeRaw = feeRaw, decimals = df, outSymbol = if (native) plan.dest.symbol else "USDC", etaSeconds = plan.etaSec,
+            feeRaw = feeRaw, decimals = df, outSymbol = if (native) plan.dest.symbol else kind.label, etaSeconds = plan.etaSec,
             needsApproval = false, networkFeeRaw = networkFee.movePointRight(18).toBigInteger(), networkFeeSymbol = plan.from.symbol, networkFeeDecimals = 18,
             payload = plan, destAddress = plan.recipient, outDecimals = dt, minOutRaw = plan.minOut,
             note = "Third-party route through SwapKit, which here means NEAR Intents: UNLIKE the other routes this trusts ONE service for the deposit address. " +
                 "Your $what is sent to a one-time deposit address and the service pays out to YOUR address (it refunds to your address if the swap fails). " +
                 "The wallet ${if (native) "sends a plain coin transfer and" else "builds the transfer itself and"} checks that SwapKit's reply names your addresses, the amount" +
-                "${if (native) "" else " and the USDC contract"}, but it cannot verify the deposit address independently. $bridged" +
+                "${if (native) "" else " and the ${kind.label} contract"}, but it cannot verify the deposit address independently. $bridged" +
                 "Capped at \$${SwapKitGuard.MAX_USD.toInt()} per swap. This cannot be undone."
         )
     }
@@ -336,12 +430,12 @@ class SwapKitRoute(
         val plan = quote.payload as? SwapKitPlan ?: throw IllegalStateException("Not a SwapKit quote")
         check(plan.from == p.chain && quote.chain == p.chain) { "Quote is for another network" }
         val deposit = prepareDeposit(plan, p::isValidAddress)
-        val dec = SwapKitAssets.decimals(plan.from, plan.native)
+        val dec = SwapKitAssets.decimals(plan.from, plan.kind)
         val amount = BigDecimal(plan.amountIn).movePointLeft(dec)
         // the wallet builds the transfer itself: its calldata (or plain value) is exactly what was checked above
         val txid = if (plan.native) p.send(seed, deposit, amount) else {
-            val usdc = SwapKitAssets.usdc(plan.from) ?: throw IllegalStateException("This pair is not supported")
-            p.sendToken(seed, TokenBalance(usdc, "USDC", BigDecimal.ZERO, dec), deposit, amount)
+            val token = SwapKitAssets.token(plan.from, plan.kind) ?: throw IllegalStateException("This pair is not supported")
+            p.sendToken(seed, TokenBalance(token, plan.kind.label, BigDecimal.ZERO, dec), deposit, amount)
         }
         SwapResult(emptyList(), txid)
     }
@@ -349,27 +443,28 @@ class SwapKitRoute(
     suspend fun dryRun(p: ChainProvider, userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
         val old = quote.payload as? SwapKitPlan ?: throw IllegalStateException("Not a SwapKit quote")
         check(old.from == p.chain && quote.chain == p.chain) { "Quote is for another network" }
-        val plan = plan(p.chain, old.dest, userAddress, old.recipient, old.amountIn, old.native)
-        val deposit = prepareDeposit(plan, p::isValidAddress)
-        val n = plan.native
-        val df = SwapKitAssets.decimals(plan.from, n)
-        val dt = SwapKitAssets.decimals(plan.dest, n)
-        val inSym = if (n) plan.from.symbol else "USDC"
-        val outSym = if (n) plan.dest.symbol else "USDC"
+        val first = plan(p.chain, old.dest, userAddress, old.recipient, old.amountIn, old.native, old.usdt)
+        val (plan, deposit) = refine(first, p::isValidAddress)
+        val kind = plan.kind
+        val n = kind == SwapKitKind.NATIVE
+        val df = SwapKitAssets.decimals(plan.from, kind)
+        val dt = SwapKitAssets.decimals(plan.dest, kind)
+        val inSym = if (n) plan.from.symbol else kind.label
+        val outSym = if (n) plan.dest.symbol else kind.label
         fun amtIn(v: BigInteger) = BigDecimal(v).movePointLeft(df).stripTrailingZeros().toPlainString()
         fun amtOut(v: BigInteger) = BigDecimal(v).movePointLeft(dt).stripTrailingZeros().toPlainString()
         "SWAPKIT DRY RUN, nothing was signed or sent. A deposit address was requested from SwapKit (that sends no funds).\n\n" +
             "Checks passed just now:\n" +
             "- the route is NEAR-only and a plain transfer; the minimum is within 5% of the output\n" +
             (if (n) "- SwapKit's transaction goes to the deposit address, from your address, with exactly ${amtIn(plan.amountIn)} $inSym and no data\n"
-            else "- SwapKit's transaction goes to the ${plan.from.label} USDC contract, from your address, value 0\n" +
-                "- its calldata is transfer(deposit address, ${amtIn(plan.amountIn)} USDC) and nothing else\n") +
+            else "- SwapKit's transaction goes to the ${plan.from.label} ${kind.label} contract, from your address, value 0\n" +
+                "- its calldata is transfer(deposit address, ${amtIn(plan.amountIn)} ${kind.label}) and nothing else\n") +
             "- the NEAR quote names your destination address and your refund address\n" +
             "- capped at \$${SwapKitGuard.MAX_USD.toInt()} per swap\n\n" +
             "Send: ${amtIn(plan.amountIn)} $inSym (${if (n) "a plain coin transfer" else "a token transfer the wallet builds itself"}) to $deposit\n" +
             "Your ${plan.dest.label} address: ${plan.recipient}\n" +
             "Refund address (if it fails): ${plan.refundTo}\n" +
-            "Expected output: ${amtOut(plan.amountOut)} $outSym, minimum ${amtOut(plan.minOut)} $outSym\n" +
+            "Expected output: ${amtOut(plan.amountOut)} $outSym, minimum ${amtOut(plan.minOut)} $outSym (the service's live figures, which can be lower than its first estimate)\n" +
             "Estimated time: about ${plan.etaSec} s\n\n" +
             "TRUST: one service holds the deposit address (SwapKit here means NEAR Intents). The wallet cannot verify that address independently."
     }

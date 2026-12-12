@@ -863,8 +863,10 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                         "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap. A plain coin transfer " +
                             "that the wallet checks against SwapKit's signed quote. The direct NEAR option above does the same without the extra hop; use this to compare prices."
                     else
-                        "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap, USDC between Ethereum, Base, " +
-                            "Arbitrum, Polygon and BNB Chain only (BNB Chain's USDC is Binance-bridged, not native). The wallet builds the transfer itself and checks SwapKit's reply, but CCTP or Across are the safer routes for this pair.",
+                        "Use SwapKit instead (NEAR Intents behind it): trusts ONE service for the deposit address, max about \$25 per swap. USDC between Ethereum, Base, " +
+                            "Arbitrum, Polygon and BNB Chain, or USDT from BNB Chain to Tron (BNB Chain's USDC and USDT are Binance-bridged tokens). The wallet builds the transfer itself " +
+                            "and checks SwapKit's reply. The quote shows the service's live figures, which can be lower than its first estimate (Tron has a withdrawal fee). " +
+                            "Where CCTP, Stargate or Across offer the same pair they are the safer routes.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
