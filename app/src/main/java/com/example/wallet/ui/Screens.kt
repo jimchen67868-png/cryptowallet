@@ -757,6 +757,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     var useNear by remember { mutableStateOf(false) }
     var useZeroX by remember { mutableStateOf(false) }
     var useSwapKit by remember { mutableStateOf(false) }
+    var useStargate by remember { mutableStateOf(false) }
     var cctpMode by remember { mutableStateOf(0) } // 0 = off, 1 = Circle CCTP Fast, 2 = Circle CCTP Standard
     var thenIndex by remember { mutableStateOf(-1) }
     var amount by remember { mutableStateOf("") }
@@ -771,9 +772,9 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         Text("To network:")
         destinations.forEachIndexed { i, d ->
             if (i == destIndex) {
-                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                Button(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; useStargate = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             } else {
-                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
+                OutlinedButton(onClick = { destIndex = i; thenIndex = -1; useNear = false; useZeroX = false; useSwapKit = false; useStargate = false; cctpMode = 0 }, modifier = Modifier.fillMaxWidth()) { Text(d.label) }
             }
         }
         val selectedDest = destinations.getOrNull(destIndex)
@@ -809,6 +810,38 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                     androidx.compose.material3.Checkbox(checked = cctpMode == mode, onCheckedChange = { cctpMode = if (it) mode else 0; if (it) useZeroX = false })
                     Text(label, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+        }
+        // Stargate (LayerZero): USDC, USDT and ETH between Ethereum, Base, Arbitrum, Polygon and BNB Chain. Hidden while another option is active, so there is never a silent conflict.
+        val stargateFrom = from?.let { com.example.wallet.chain.SwapAsset(it.id, it.symbol, it.decimals) }
+        if (selectedDest != null && !useNear && cctpMode == 0 && !useZeroX && !useSwapKit && selectedDest in provider.stargateDestinations(stargateFrom)) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = useStargate, onCheckedChange = { useStargate = it })
+                Text(
+                    "Use Stargate (LayerZero): the wallet builds the call to Stargate's pool itself, your own address is the recipient, nothing to claim, " +
+                        "arrives by itself. The LayerZero fee is paid in ${chain.symbol} on top.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        // why the CCTP option is missing, when it would be a reasonable thing to expect
+        if (selectedDest != null && !useNear) {
+            val usdcHere = com.example.wallet.chain.Cctp.usdc(chain)
+            val offered = from != null && selectedDest in provider.cctpDestinations() && from.id.equals(usdcHere, ignoreCase = true)
+            if (!offered) {
+                val onCctpChain = provider.cctpDestinations().isNotEmpty()
+                val cctpNote = when {
+                    !onCctpChain && from != null && from.symbol.equals("USDC", ignoreCase = true) ->
+                        "Circle CCTP option: not available from ${chain.label}. It works between Ethereum, Base, Arbitrum and Polygon mainnet only."
+                    onCctpChain && from == null ->
+                        "Circle CCTP option: it moves native USDC. Choose the USDC token above (not ${chain.symbol}) to use it."
+                    onCctpChain && from != null && !from.id.equals(usdcHere, ignoreCase = true) ->
+                        "Circle CCTP option: it moves Circle's native USDC only; ${from.symbol} here is a different token."
+                    onCctpChain && selectedDest !in provider.cctpDestinations() ->
+                        "Circle CCTP option: it does not reach ${selectedDest.label}. It works between Ethereum, Base, Arbitrum and Polygon only."
+                    else -> null
+                }
+                if (cctpNote != null) Text(cctpNote, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (selectedDest != null && from != null && selectedDest in provider.zeroXDestinations() && !useNear) {
@@ -872,7 +905,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         }
         if (vm.sending) CircularProgressIndicator()
         Button(
-            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX, cctpMode, useSwapKit) } },
+            onClick = { destinations.getOrNull(destIndex)?.let { vm.requestBridgeQuote(chain, from, it, amount, swapOptions.getOrNull(thenIndex), useNear, useZeroX, cctpMode, useSwapKit, useStargate) } },
             enabled = !vm.sending && amount.isNotBlank() && destinations.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Get quote") }

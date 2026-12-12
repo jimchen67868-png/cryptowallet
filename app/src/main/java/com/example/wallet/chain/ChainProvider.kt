@@ -142,6 +142,12 @@ interface ChainProvider {
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 
+    /** Networks a Stargate (LayerZero) transfer of [from] (null = the native coin) can reach from here. Empty if Stargate has no pool for it. */
+    fun stargateDestinations(from: SwapAsset?): List<Chain> = emptyList()
+
+    suspend fun quoteStargate(userAddress: String, from: SwapAsset, dest: Chain, amount: BigDecimal): BridgeQuote =
+        throw UnsupportedOperationException("Stargate is not available for ${chain.label}")
+
     /** Networks this provider can reach through the optional 0x route (Across routes only, fully checked; see [ZeroXBridgeGuard]). */
     fun zeroXDestinations(): List<Chain> = emptyList()
 

@@ -370,6 +370,140 @@ class EthereumProvider(
         return q
     }
 
+    // ---- Stargate V2 (LayerZero): USDC, USDT and ETH between Ethereum, Base, Arbitrum, Polygon and BNB Chain; the wallet builds the call itself, see [Stargate] ----
+
+    override fun stargateDestinations(from: SwapAsset?): List<Chain> {
+        if (isTestnet) return emptyList()
+        val asset = Stargate.assetFor(chain, from?.id) ?: return emptyList()
+        return Stargate.destinations(chain, asset)
+    }
+
+    private fun ethCallRaw(to: String, data: String): String {
+        val res = web3.ethCall(
+            org.web3j.protocol.core.methods.request.Transaction.createEthCallTransaction(null, to, data),
+            org.web3j.protocol.core.DefaultBlockParameterName.LATEST
+        ).send()
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        return res.value ?: throw IllegalStateException("Empty answer from the contract")
+    }
+
+    /** The pinned pool, after asking the pool itself which token it holds: a wrong pin makes this refuse, never send. */
+    private fun verifiedStargatePool(asset: StargateAsset): Stargate.Pool {
+        val pool = Stargate.pool(chain, asset) ?: throw UnsupportedOperationException("Stargate has no ${asset.symbol} pool on ${chain.label} in this wallet")
+        val token = Stargate.decodeAddress(ethCallRaw(pool.address, Stargate.TOKEN_CALL))
+        check(token.equals(pool.token, ignoreCase = true)) { "The ${asset.symbol} pool on ${chain.label} does not hold the token this wallet expects. Nothing was sent." }
+        return pool
+    }
+
+    private fun stargateLimits(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger): Stargate.Limits {
+        val lim = Stargate.decodeQuoteOft(ethCallRaw(pool.address, Stargate.encodeQuoteOft(dstEid, user, raw)))
+        check(raw >= lim.minLD && raw <= lim.maxLD) {
+            "Stargate accepts between ${BigDecimal(lim.minLD).movePointLeft(pool.decimals).toPlainString()} and ${BigDecimal(lim.maxLD).movePointLeft(pool.decimals).toPlainString()} on this route right now."
+        }
+        check(lim.receivedLD.signum() > 0) { "Stargate would deliver nothing for this amount." }
+        return lim
+    }
+
+    private fun stargateNativeFee(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger, minLD: BigInteger): BigInteger =
+        Stargate.decodeNativeFee(ethCallRaw(pool.address, Stargate.encodeQuoteSend(dstEid, user, raw, minLD)))
+
+    override suspend fun quoteStargate(userAddress: String, from: SwapAsset, dest: Chain, amount: BigDecimal): BridgeQuote =
+        withContext(Dispatchers.IO) {
+            check(!isTestnet) { "Stargate is mainnet only" }
+            val asset = Stargate.assetFor(chain, from.id) ?: throw UnsupportedOperationException("Stargate has no pool for ${from.symbol} on ${chain.label}")
+            check(dest in Stargate.destinations(chain, asset)) { "Stargate has no ${asset.symbol} pool on ${dest.label}" }
+            val pool = verifiedStargatePool(asset)
+            val destPool = Stargate.pool(dest, asset)!!
+            val dstEid = Stargate.eid(dest)!!
+            val raw = rawAmount(amount, pool.decimals)
+            require(raw.signum() > 0) { "Invalid amount" }
+            val lim = stargateLimits(pool, dstEid, userAddress, raw)
+            val minLD = Stargate.minWithSlippage(lim.receivedLD)
+            val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, minLD)
+            val needsApproval = asset != StargateAsset.ETH &&
+                Stargate.decodeBool(ethCallRaw(pool.address, Stargate.APPROVAL_REQUIRED_CALL)) && allowance(pool.token, userAddress, pool.address) < raw
+            val bridged = if (asset == StargateAsset.USDC && (chain == Chain.BNB || dest == Chain.BNB))
+                "BNB Chain's USDC is a Binance-bridged token, not Circle's native USDC. " else ""
+            BridgeQuote(
+                chain = chain, destChain = dest, from = SwapAsset(if (asset == StargateAsset.ETH) null else pool.token, asset.symbol, pool.decimals),
+                amountInRaw = raw, amountOutRaw = Stargate.convert(lim.receivedLD, pool.decimals, destPool.decimals),
+                feeRaw = (raw - lim.receivedLD).max(BigInteger.ZERO), decimals = pool.decimals, outSymbol = asset.symbol,
+                etaSeconds = 120L, needsApproval = needsApproval, payload = StargatePlan(asset, nativeFee, minLD, lim.receivedLD),
+                networkFeeRaw = nativeFee, networkFeeSymbol = chain.symbol, networkFeeDecimals = 18,
+                destAddress = userAddress, outDecimals = destPool.decimals, minOutRaw = Stargate.convert(minLD, pool.decimals, destPool.decimals),
+                note = "Stargate (LayerZero): the wallet builds the call itself to Stargate's ${asset.symbol} pool on ${chain.label} (address pinned and checked on-chain) " +
+                    "with your own address as the recipient. Nothing to claim: it arrives on ${dest.label} by itself, usually within a few minutes. " +
+                    "The LayerZero fee is paid in ${chain.symbol} on top. The pool refuses to send if you would receive less than the minimum shown. $bridged" +
+                    "It reverts before anything is sent if the route has no liquidity right now."
+            )
+        }
+
+    private fun stargateTerms(quote: BridgeQuote, plan: StargatePlan, user: String): Triple<Stargate.Pool, Int, BigInteger> {
+        check(!isTestnet) { "Stargate is mainnet only" }
+        check((quote.destAddress ?: user).equals(user, ignoreCase = true)) { "Stargate sends to your own address, which is the same on every EVM network." }
+        check(Stargate.assetFor(chain, quote.from.id) == plan.asset) { "The quote is for a different asset." }
+        check(quote.destChain in Stargate.destinations(chain, plan.asset)) { "Stargate has no ${plan.asset.symbol} pool on ${quote.destChain.label}" }
+        val pool = verifiedStargatePool(plan.asset)
+        return Triple(pool, Stargate.eid(quote.destChain)!!, quote.amountInRaw)
+    }
+
+    /** The call, read back and compared with what the user chose, before anything is simulated or sent. */
+    private fun stargateCall(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger, plan: StargatePlan, nativeFee: BigInteger): String {
+        val data = Stargate.encodeSend(dstEid, user, raw, plan.minReceivedLD, nativeFee, user)
+        Stargate.verifySend(data, dstEid, user, raw, plan.minReceivedLD)?.let { throw IllegalStateException(it) }
+        return data
+    }
+
+    private suspend fun executeStargate(seed: ByteArray, quote: BridgeQuote, plan: StargatePlan): SwapResult = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        val (pool, dstEid, raw) = stargateTerms(quote, plan, user)
+        val lim = stargateLimits(pool, dstEid, user, raw)
+        check(lim.receivedLD >= plan.minReceivedLD) { "You would now receive less than the minimum in the quote. Please request a new quote." }
+        val nativeFee = stargateNativeFee(pool, dstEid, user, raw, plan.minReceivedLD)
+        check(nativeFee <= plan.nativeFeeWei.multiply(BigInteger.valueOf(2))) { "The LayerZero fee changed a lot since the quote. Please request a new quote." }
+        val txManager = RawTransactionManager(web3, creds, chainId)
+        val approvals = ArrayList<String>()
+        if (plan.asset != StargateAsset.ETH && Stargate.decodeBool(ethCallRaw(pool.address, Stargate.APPROVAL_REQUIRED_CALL))) {
+            // exactly this amount to this pool, never unlimited (USDT on Ethereum needs the old allowance cleared first)
+            val current = allowance(pool.token, user, pool.address)
+            if (current < raw) {
+                if (current.signum() > 0) approvals.add(sendApproval(txManager, user, pool.token, pool.address, BigInteger.ZERO))
+                approvals.add(sendApproval(txManager, user, pool.token, pool.address, raw))
+            }
+        }
+        val data = stargateCall(pool, dstEid, user, raw, plan, nativeFee)
+        val value = if (plan.asset == StargateAsset.ETH) raw + nativeFee else nativeFee
+        val gas = gasForCall(user, pool.address, value, data) // fails here, before sending, if the route has no liquidity or the minimum cannot be met
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = txManager.sendTransaction(gasPrice, gas, pool.address, data, value)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        SwapResult(approvals, res.transactionHash)
+    }
+
+    private fun dryRunStargate(userAddress: String, quote: BridgeQuote, plan: StargatePlan): String {
+        val (pool, dstEid, raw) = stargateTerms(quote, plan, userAddress)
+        val lim = stargateLimits(pool, dstEid, userAddress, raw)
+        val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, plan.minReceivedLD)
+        val data = stargateCall(pool, dstEid, userAddress, raw, plan, nativeFee)
+        val value = if (plan.asset == StargateAsset.ETH) raw + nativeFee else nativeFee
+        val needsApproval = plan.asset != StargateAsset.ETH && Stargate.decodeBool(ethCallRaw(pool.address, Stargate.APPROVAL_REQUIRED_CALL)) &&
+            allowance(pool.token, userAddress, pool.address) < raw
+        val sim = if (!needsApproval) "Simulation (eth_estimateGas): would succeed, gas about ${gasForCall(userAddress, pool.address, value, data)}"
+        else "Simulation: skipped, because the approval of ${quote.amountIn.toPlainString()} ${plan.asset.symbol} to the pool has not been sent yet."
+        fun d(v: BigInteger, dec: Int) = BigDecimal(v).movePointLeft(dec).stripTrailingZeros().toPlainString()
+        return "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Stargate V2 (LayerZero), ${chain.label} to ${quote.destChain.label}\n" +
+            "Call: send on ${pool.address} (Stargate ${plan.asset.symbol} pool, pinned; it reports holding ${if (plan.asset == StargateAsset.ETH) "the native coin" else pool.token})\n" +
+            "Sends: ${d(raw, pool.decimals)} ${plan.asset.symbol} from your address\n" +
+            "Recipient on ${quote.destChain.label} (read back from the call): $userAddress (your own address)\n" +
+            "You receive: about ${d(lim.receivedLD, pool.decimals)} ${plan.asset.symbol}, never less than ${d(plan.minReceivedLD, pool.decimals)}\n" +
+            "LayerZero fee, paid in ${chain.symbol}: ${d(nativeFee, 18)} (quoted ${d(plan.nativeFeeWei, 18)})\n" +
+            "Approval needed: ${if (needsApproval) "yes, exactly this amount, to the pool" else "no"}\n" +
+            "Nothing to claim afterwards: it arrives on ${quote.destChain.label} by itself.\n" +
+            sim
+    }
+
     // ---- Circle CCTP V2 (native USDC, burn here and claim there): the wallet builds the call itself, see [Cctp] ----
 
     override fun cctpDestinations(): List<Chain> =
@@ -805,6 +939,7 @@ class EthereumProvider(
 
     override suspend fun dryRunBridge(userAddress: String, quote: BridgeQuote): String = withContext(Dispatchers.IO) {
         (quote.payload as? CctpPlan)?.let { return@withContext dryRunCctp(userAddress, quote, it) }
+        (quote.payload as? StargatePlan)?.let { return@withContext dryRunStargate(userAddress, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext dryRunZeroXBridge(userAddress, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
         if (quote.payload is SwapKitPlan) return@withContext (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).dryRun(this@EthereumProvider, userAddress, quote)
@@ -983,6 +1118,7 @@ class EthereumProvider(
     override suspend fun executeBridge(seed: ByteArray, quote: BridgeQuote): SwapResult = withContext(Dispatchers.IO) {
         (quote.payload as? ThorPlan)?.let { return@withContext executeThor(seed, quote, it) }
         (quote.payload as? CctpPlan)?.let { return@withContext executeCctp(seed, quote, it) }
+        (quote.payload as? StargatePlan)?.let { return@withContext executeStargate(seed, quote, it) }
         if (quote.payload is ZeroXBridgePlan) return@withContext executeZeroXBridge(seed, quote)
         if (quote.payload is NearPlan) return@withContext (near ?: throw UnsupportedOperationException("NEAR Intents is not available here")).execute(this@EthereumProvider, seed, quote)
         if (quote.payload is SwapKitPlan) return@withContext (swapKit ?: throw UnsupportedOperationException("SwapKit is not available here")).execute(this@EthereumProvider, seed, quote)

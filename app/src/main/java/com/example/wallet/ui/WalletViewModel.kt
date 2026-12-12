@@ -774,7 +774,7 @@ class WalletViewModel(
 
     fun requestBridgeQuote(
         chain: Chain, from: TokenBalance?, dest: Chain, amountText: String,
-        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false, cctpMode: Int = 0, useSwapKit: Boolean = false
+        thenSwapTo: SwapAsset? = null, useNear: Boolean = false, useZeroX: Boolean = false, cctpMode: Int = 0, useSwapKit: Boolean = false, useStargate: Boolean = false
     ) {
         val provider = providers.first { it.chain == chain }
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
@@ -792,8 +792,10 @@ class WalletViewModel(
         if (destAddress == null) { message = "No ${dest.label} address in this wallet"; return }
         // The optional NEAR Intents route: chosen by the user, or the only route to that network. Native coin only, capped.
         // SwapKit, when ticked and possible for this pair, takes precedence over the NEAR route that is otherwise forced for a network only NEAR reaches.
-        val viaSwapKit = useSwapKit && provider.swapKitSupports(fromAsset, dest)
-        val viaNear = !viaSwapKit && dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
+        // Stargate (LayerZero) is used only when it is ticked and no other option is: the screen hides its box while another option is active.
+        val viaStargate = useStargate && !useNear && cctpMode == 0 && !useZeroX && !useSwapKit && dest in provider.stargateDestinations(fromAsset)
+        val viaSwapKit = !viaStargate && useSwapKit && provider.swapKitSupports(fromAsset, dest)
+        val viaNear = !viaStargate && !viaSwapKit && dest in provider.nearDestinations() && (useNear || dest !in provider.bridgeDestinations())
         if (viaNear) {
             if (from != null) { message = "Only ${chain.symbol} itself can be sent through NEAR Intents, not tokens."; return }
             val price = priceOf(chain)
@@ -820,11 +822,12 @@ class WalletViewModel(
             runCatching {
                 val q = if (viaNear) provider.quoteNearIntents(acc.address, fromAsset, dest, destAddress, amount)
                 else if (viaSwapKit) provider.quoteSwapKit(acc.address, fromAsset, dest, destAddress, amount)
+                else if (viaStargate) provider.quoteStargate(acc.address, fromAsset, dest, amount)
                 else if (viaCctp) provider.quoteCctp(acc.address, dest, amount, fast = cctpMode == 1)
                 else if (viaZeroX) provider.quoteZeroXBridge(acc.address, fromAsset, dest, destAddress, amount)
                 else provider.quoteBridgeTo(acc.address, fromAsset, dest, destAddress, amount)
                 if (viaNear || (viaSwapKit && from == null)) nearLossCheck(q) // coin to coin: compare the payout with the amount sent at the app's own prices
-                q to (if (viaNear || viaSwapKit) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
+                q to (if (viaNear || viaSwapKit || viaStargate) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
                 .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo; bridgeShortfall = shortfall }
                 .onFailure { e ->
