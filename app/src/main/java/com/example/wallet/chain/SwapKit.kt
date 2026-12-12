@@ -93,11 +93,24 @@ object SwapKitAssets {
         Chain.TRX to "nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near"
     )
     private val usdtSenders = listOf(Chain.BNB)
-    // native coins (captured: eth-btc 0.007 ETH, bnb-eth 0.05 BNB); a native coin can be sent from ETH and BNB, received on ETH, BNB and BTC
-    private val nativeAsset = mapOf(Chain.ETH to "ETH.ETH", Chain.BNB to "BSC.BNB", Chain.BTC to "BTC.BTC")
-    private val nativeNep = mapOf(Chain.ETH to "nep141:eth.omft.near", Chain.BNB to "nep141:bnb.omdep.near", Chain.BTC to "1cs_v1:btc:native:coin")
-    private val nativeDecimals = mapOf(Chain.ETH to 18, Chain.BNB to 18, Chain.BTC to 8)
-    private val nativeSenders = listOf(Chain.ETH, Chain.BNB)
+    // Native coins. Captured 2026-12-09 and 2026-12-13, each as a signed reply with a plain EVM transfer to the deposit address and empty data:
+    // ETH to BTC, LTC, TRX, SOL and Base ETH; BNB to ETH, TRX and LTC; Base ETH to BTC; Arbitrum ETH to BTC; POL to ETH. The 1Click id of every coin was
+    // seen in those replies. A coin is sent from an EVM network (the wallet can check that transaction) and received on any of the nine networks.
+    // Bitcoin, Litecoin, Tron and Solana are never SENT through SwapKit: its transaction for them cannot be checked here (use the direct NEAR route).
+    private val nativeAsset = mapOf(
+        Chain.ETH to "ETH.ETH", Chain.BNB to "BSC.BNB", Chain.BASE to "BASE.ETH", Chain.ARB to "ARB.ETH", Chain.POL to "POL.POL",
+        Chain.BTC to "BTC.BTC", Chain.LTC to "LTC.LTC", Chain.TRX to "TRON.TRX", Chain.SOL to "SOL.SOL"
+    )
+    private val nativeNep = mapOf(
+        Chain.ETH to "nep141:eth.omft.near", Chain.BNB to "nep141:bnb.omdep.near", Chain.BASE to "nep141:base.omft.near",
+        Chain.ARB to "nep141:arb.omft.near", Chain.POL to "nep141:pol.omdep.near",
+        Chain.BTC to "1cs_v1:btc:native:coin", Chain.LTC to "nep141:ltc.omft.near", Chain.TRX to "nep141:tron.omft.near", Chain.SOL to "nep141:sol.omft.near"
+    )
+    private val nativeDecimals = mapOf(
+        Chain.ETH to 18, Chain.BNB to 18, Chain.BASE to 18, Chain.ARB to 18, Chain.POL to 18,
+        Chain.BTC to 8, Chain.LTC to 8, Chain.TRX to 6, Chain.SOL to 9
+    )
+    private val nativeSenders = listOf(Chain.ETH, Chain.BNB, Chain.BASE, Chain.ARB, Chain.POL)
 
     val chains: List<Chain> get() = prefix.keys.toList()
     val nativeReceivers: List<Chain> get() = nativeAsset.keys.toList()
@@ -142,9 +155,9 @@ object SwapKitAssets {
     }
     fun canReceive(chain: Chain, native: Boolean): Boolean = canReceive(chain, if (native) SwapKitKind.NATIVE else SwapKitKind.USDC)
 
-    /** Addresses on EVM networks are compared without regard to capitals; a Tron address is case-sensitive Base58 and must match exactly. */
+    /** Addresses on EVM, Bitcoin and Litecoin networks are compared without regard to capitals; Tron and Solana addresses are case-sensitive Base58 and must match exactly. */
     fun sameAddress(chain: Chain, a: String, b: String): Boolean =
-        a.isNotEmpty() && if (chain == Chain.TRX) a == b else a.equals(b, ignoreCase = true)
+        a.isNotEmpty() && if (chain == Chain.TRX || chain == Chain.SOL) a == b else a.equals(b, ignoreCase = true)
 }
 
 class SwapKitPlan(
@@ -307,7 +320,7 @@ class SwapKitRoute(
     fun destinationsFrom(chain: Chain): List<Chain> =
         if (SwapKitAssets.canSend(chain, false)) SwapKitAssets.chains.filter { it != chain } else emptyList()
 
-    /** Native-coin-to-native-coin destinations (ETH and BNB Chain can send; ETH, BNB Chain and Bitcoin can receive). */
+    /** Native-coin-to-native-coin destinations (an EVM network's coin can be sent; all nine networks can receive). */
     fun nativeDestinationsFrom(chain: Chain): List<Chain> =
         if (SwapKitAssets.canSend(chain, true)) SwapKitAssets.nativeReceivers.filter { it != chain } else emptyList()
 

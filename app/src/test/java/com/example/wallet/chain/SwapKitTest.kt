@@ -291,14 +291,14 @@ class SwapKitTest {
     @Test fun native_pairSupport() {
         val r = SwapKitRoute(SwapKitProxyClient("", "") { _, _, _ -> 200 to "{}" })
         assertTrue(r.supports(Chain.ETH, true, Chain.BTC)); assertTrue(r.supports(Chain.BNB, true, Chain.ETH)); assertTrue(r.supports(Chain.ETH, true, Chain.BNB))
-        assertFalse("Bitcoin can't be sent (no signed route without funds)", r.supports(Chain.BTC, true, Chain.ETH))
-        assertFalse("Base/Arbitrum/Polygon coins are not captured", r.supports(Chain.BASE, true, Chain.ETH))
-        assertFalse("not to an uncaptured destination", r.supports(Chain.ETH, true, Chain.BASE))
+        for (d in listOf(Chain.LTC, Chain.TRX, Chain.SOL, Chain.BASE)) assertTrue("ETH to $d", r.supports(Chain.ETH, true, d))
+        assertTrue(r.supports(Chain.BASE, true, Chain.BTC)); assertTrue(r.supports(Chain.ARB, true, Chain.BTC)); assertTrue(r.supports(Chain.POL, true, Chain.ETH))
+        for (src in listOf(Chain.BTC, Chain.LTC, Chain.TRX, Chain.SOL)) assertFalse("$src can't be sent through SwapKit", r.supports(src, true, Chain.ETH))
         assertFalse("USDC is not captured for BTC", r.supports(Chain.ETH, false, Chain.BTC))
         assertFalse(r.supports(Chain.ETH, true, Chain.ETH))
-        assertEquals(setOf(Chain.BNB, Chain.BTC), r.nativeDestinationsFrom(Chain.ETH).toSet())
-        assertEquals(setOf(Chain.ETH, Chain.BTC), r.nativeDestinationsFrom(Chain.BNB).toSet())
-        assertTrue(r.nativeDestinationsFrom(Chain.BTC).isEmpty() && r.nativeDestinationsFrom(Chain.BASE).isEmpty())
+        assertEquals(setOf(Chain.BNB, Chain.BASE, Chain.ARB, Chain.POL, Chain.BTC, Chain.LTC, Chain.TRX, Chain.SOL), r.nativeDestinationsFrom(Chain.ETH).toSet())
+        assertFalse(Chain.BNB in r.nativeDestinationsFrom(Chain.BNB)); assertTrue(Chain.SOL in r.nativeDestinationsFrom(Chain.BNB))
+        assertTrue(listOf(Chain.BTC, Chain.LTC, Chain.TRX, Chain.SOL).all { r.nativeDestinationsFrom(it).isEmpty() })
         assertEquals("ETH.ETH", SwapKitAssets.asset(Chain.ETH, true)); assertEquals("BSC.BNB", SwapKitAssets.asset(Chain.BNB, true)); assertEquals("BTC.BTC", SwapKitAssets.asset(Chain.BTC, true))
         assertEquals("1cs_v1:btc:native:coin", SwapKitAssets.nepId(Chain.BTC, true))
         assertEquals(8, SwapKitAssets.decimals(Chain.BTC, true)); assertEquals(18, SwapKitAssets.decimals(Chain.ETH, true)); assertEquals(6, SwapKitAssets.decimals(Chain.ETH))
@@ -408,5 +408,66 @@ class SwapKitTest {
         assertEquals("USDT", q.outSymbol); assertEquals(18, q.decimals); assertEquals(6, q.outDecimals)
         assertEquals(tenE18u.subtract(BigInteger.valueOf(8_801_192L).multiply(BigInteger.TEN.pow(12))), q.feeRaw)
         assertTrue(q.note!!.contains("USDT contract")); assertTrue(q.note!!.contains("Binance-bridged token (Binance-Peg), not Tether"))
+    }
+
+    // ---- more native coins (2026-12-13 captures: only the summary of each reply was read: signed, EVM transaction to the deposit address, empty data,
+    // value, origin and destination ids). These fixtures reuse the ETH to BTC reply above and change only those captured facts. ----
+
+    private val solAddr = "Cxuvjsjh466Q3nmmSVfAbQYaGni5hZyRHKMjmPKZKToZ"
+    private val ltcAddr = "ltc1q5v3j7v53kmck6fjcugklaj38jpckjafz0yvnsu"
+
+    private fun variant(
+        sell: String, sellAmount: String, buy: String, out: String, min: String, to: String,
+        originNep: String, destNep: String, rawIn: String, outRaw: String, minRaw: String, valueHex: String
+    ): JSONObject {
+        val j = JSONObject(nativeFixture)
+        j.put("sellAsset", sell).put("sellAmount", sellAmount).put("buyAsset", buy).put("expectedBuyAmount", out).put("expectedBuyAmountMaxSlippage", min).put("destinationAddress", to)
+        j.getJSONObject("tx").put("value", valueHex)
+        val rq = nsq(j).getJSONObject("quoteRequest"); val q = nsq(j).getJSONObject("quote")
+        rq.put("originAsset", originNep).put("destinationAsset", destNep).put("amount", rawIn).put("recipient", to)
+        q.put("amountIn", rawIn).put("amountOut", outRaw).put("minAmountOut", minRaw)
+        return j
+    }
+
+    @Test fun native_ethToSolana_passes_andASolanaAddressMustMatchExactly() {
+        val plan = SwapKitPlan(Chain.ETH, Chain.SOL, BigInteger("6000000000000000"), BigInteger("90000000"), BigInteger("89000000"), solAddr, me, "native-1", now, 60, native = true)
+        fun fx() = variant("ETH.ETH", "0.006", "SOL.SOL", "0.09", "0.089", solAddr, "nep141:eth.omft.near", "nep141:sol.omft.near", "6000000000000000", "90000000", "89000000", "0x1550f7dca70000")
+        assertNull(SwapKitGuard.checkSwap(fx(), plan, me, now, valid))
+        val lower = fx().put("destinationAddress", solAddr.lowercase())
+        assertTrue(SwapKitGuard.checkSwap(lower, plan, me, now, valid)!!.contains("different address than yours"))
+        val inner = fx(); nsq(inner).getJSONObject("quoteRequest").put("recipient", solAddr.replace('C', 'c'))
+        assertTrue(SwapKitGuard.checkSwap(inner, plan, me, now, valid)!!.contains("different address than yours"))
+        val wrongAsset = fx(); nsq(wrongAsset).getJSONObject("quoteRequest").put("destinationAsset", "nep141:ltc.omft.near")
+        assertTrue(SwapKitGuard.checkSwap(wrongAsset, plan, me, now, valid)!!.contains("different assets"))
+    }
+
+    @Test fun native_polygonCoinToEth_passes_withTwentyPol() {
+        val twenty = BigInteger("20000000000000000000")
+        val plan = SwapKitPlan(Chain.POL, Chain.ETH, twenty, BigInteger("2000000000000000"), BigInteger("1980000000000000"), me, me, "native-1", now, 60, native = true)
+        val j = variant("POL.POL", "20", "ETH.ETH", "0.002", "0.00198", me, "nep141:pol.omdep.near", "nep141:eth.omft.near", twenty.toString(), "2000000000000000", "1980000000000000", "0x1158e460913d00000")
+        assertNull(SwapKitGuard.checkSwap(j, plan, me, now, valid))
+        j.getJSONObject("tx").put("value", "0x1158e460913d00001")
+        assertTrue(SwapKitGuard.checkSwap(j, plan, me, now, valid)!!.contains("different amount"))
+    }
+
+    @Test fun native_litecoinAndTronDestinations_andAllTheCapturedAssetNames() {
+        val plan = SwapKitPlan(Chain.BNB, Chain.LTC, BigInteger("20000000000000000"), BigInteger("2500000"), BigInteger("2450000"), ltcAddr, me, "native-1", now, 60, native = true)
+        val j = variant("BSC.BNB", "0.02", "LTC.LTC", "0.025", "0.0245", ltcAddr, "nep141:bnb.omdep.near", "nep141:ltc.omft.near", "20000000000000000", "2500000", "2450000", "0x470de4df820000")
+        assertNull(SwapKitGuard.checkSwap(j, plan, me, now, valid))
+        // the same Litecoin address typed in capitals is the same address (bech32), so it is accepted
+        assertNull(SwapKitGuard.checkSwap(variant("BSC.BNB", "0.02", "LTC.LTC", "0.025", "0.0245", ltcAddr.uppercase(), "nep141:bnb.omdep.near", "nep141:ltc.omft.near", "20000000000000000", "2500000", "2450000", "0x470de4df820000"), plan, me, now, valid))
+        val names = mapOf(
+            Chain.ETH to "ETH.ETH", Chain.BNB to "BSC.BNB", Chain.BASE to "BASE.ETH", Chain.ARB to "ARB.ETH", Chain.POL to "POL.POL",
+            Chain.BTC to "BTC.BTC", Chain.LTC to "LTC.LTC", Chain.TRX to "TRON.TRX", Chain.SOL to "SOL.SOL"
+        )
+        names.forEach { (c, n) -> assertEquals(n, SwapKitAssets.asset(c, true)) }
+        val neps = mapOf(
+            Chain.ETH to "nep141:eth.omft.near", Chain.BNB to "nep141:bnb.omdep.near", Chain.BASE to "nep141:base.omft.near", Chain.ARB to "nep141:arb.omft.near",
+            Chain.POL to "nep141:pol.omdep.near", Chain.BTC to "1cs_v1:btc:native:coin", Chain.LTC to "nep141:ltc.omft.near",
+            Chain.TRX to "nep141:tron.omft.near", Chain.SOL to "nep141:sol.omft.near"
+        )
+        neps.forEach { (c, n) -> assertEquals(n, SwapKitAssets.nepId(c, true)) }
+        assertEquals(8, SwapKitAssets.decimals(Chain.LTC, true)); assertEquals(6, SwapKitAssets.decimals(Chain.TRX, true)); assertEquals(9, SwapKitAssets.decimals(Chain.SOL, true))
+        assertFalse(SwapKitAssets.sameAddress(Chain.SOL, "AbC", "abc")); assertTrue(SwapKitAssets.sameAddress(Chain.LTC, "ltc1QAB", "ltc1qab"))
     }
 }
