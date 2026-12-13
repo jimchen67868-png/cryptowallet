@@ -141,56 +141,74 @@ internal object ZeroXBridgeGuard {
         val inputAmount: BigInteger, val outputAmount: BigInteger, val destChainId: BigInteger
     )
 
-    fun decode(data: String): Decoded? {
-        val exec = ZeroXGuard.decodeExec(data) ?: return null
-        val actions = actionsOf(exec.inner) ?: return null
-        if (exec.operator != exec.target) return null
+    fun decode(data: String): Decoded? = decodeDetailed(data).first
+
+    /** Like [decode], and when the data is not the captured shape, which part was not recognised (public data only, safe to show). */
+    fun decodeDetailed(data: String): Pair<Decoded?, String?> {
+        fun no(why: String): Pair<Decoded?, String?> = null to why
+        val exec = ZeroXGuard.decodeExec(data) ?: return no("not an AllowanceHolder exec call")
+        val actions = actionsOf(exec.inner) ?: return no("the Bridge Settler call is not the captured three actions; inner call ${exec.inner.take(8)}, ${exec.inner.length / 2} bytes, actions: ${describeActions(exec.inner)}")
+        if (exec.operator != exec.target) return no("operator and target are different contracts")
 
         // 1. TRANSFER_FROM(recipient, permit(token, amount, nonce, deadline), signature): no signature, nonce 0
         val t = actions[0]
-        if (t.length != 228 * 2 || !t.startsWith(TRANSFER_FROM)) return null
+        if (t.length != 228 * 2 || !t.startsWith(TRANSFER_FROM)) return no("step 1 (token transfer into the Settler) has another shape: ${t.take(8)}, ${t.length / 2} bytes")
         fun tw(i: Int) = t.substring(8 + i * 64, 8 + (i + 1) * 64)
-        if (BigInteger(tw(3), 16).signum() != 0 || BigInteger(tw(5), 16) != BigInteger.valueOf(0xc0) || BigInteger(tw(6), 16).signum() != 0) return null
+        if (BigInteger(tw(3), 16).signum() != 0 || BigInteger(tw(5), 16) != BigInteger.valueOf(0xc0) || BigInteger(tw(6), 16).signum() != 0) return no("step 1 carries a permit or signature")
 
         // 2. BASIC(sellToken, bps, pool, offset, data) with data = transfer(feeRecipient, 0) (the amount is filled in from bps at run time)
         val f = actions[1]
-        if (f.length != 292 * 2 || !f.startsWith(BASIC)) return null
+        if (f.length != 292 * 2 || !f.startsWith(BASIC)) return no("step 2 (0x fee) has another shape: ${f.take(8)}, ${f.length / 2} bytes")
         fun fw(i: Int) = f.substring(8 + i * 64, 8 + (i + 1) * 64)
         if (BigInteger(fw(3), 16) != BigInteger.valueOf(0x24) || BigInteger(fw(4), 16) != BigInteger.valueOf(0xa0) ||
-            BigInteger(fw(5), 16) != BigInteger.valueOf(0x44)) return null
+            BigInteger(fw(5), 16) != BigInteger.valueOf(0x44)) return no("step 2 (0x fee) has other offsets")
         val call = f.substring(8 + 6 * 64, 8 + 6 * 64 + 68 * 2)
-        if (!call.startsWith(ERC20_TRANSFER) || BigInteger(call.substring(72, 136), 16).signum() != 0) return null
-        if (f.substring(8 + 6 * 64 + 68 * 2).any { it != '0' }) return null
+        if (!call.startsWith(ERC20_TRANSFER) || BigInteger(call.substring(72, 136), 16).signum() != 0) return no("step 2 (0x fee) is not a plain token transfer")
+        if (f.substring(8 + 6 * 64 + 68 * 2).any { it != '0' }) return no("step 2 (0x fee) has extra data")
 
         // 3. BRIDGE_ERC20_TO_ACROSS(spokePool, depositData)
         val a = actions[2]
-        if (!a.startsWith(ACROSS_ACTION) || a.length < 8 + 3 * 64) return null
+        if (!a.startsWith(ACROSS_ACTION) || a.length < 8 + 3 * 64) return no("step 3 is not the Across deposit: ${a.take(8)}, ${a.length / 2} bytes")
         fun aw(i: Int) = a.substring(8 + i * 64, 8 + (i + 1) * 64)
-        if (BigInteger(aw(1), 16) != BigInteger.valueOf(0x40)) return null
+        if (BigInteger(aw(1), 16) != BigInteger.valueOf(0x40)) return no("step 3 (Across deposit) has other offsets")
         val len = BigInteger(aw(2), 16)
-        if (len < BigInteger.valueOf(416L) || len > BigInteger.valueOf(424L)) return null // 13 words plus at most an 8-byte integrator tag
+        if (len < BigInteger.valueOf(416L) || len > BigInteger.valueOf(424L)) return no("step 3 (Across deposit) is $len bytes, not 416 to 424") // 13 words plus at most an 8-byte integrator tag
         val l = len.toInt()
         val padded = (l + 31) / 32 * 32
-        if (a.length != 8 + 3 * 64 + padded * 2) return null
-        if (a.substring(8 + 3 * 64 + l * 2).any { it != '0' }) return null
+        if (a.length != 8 + 3 * 64 + padded * 2) return no("step 3 (Across deposit) has the wrong length")
+        if (a.substring(8 + 3 * 64 + l * 2).any { it != '0' }) return no("step 3 (Across deposit) has extra data")
         val dep = a.substring(8 + 3 * 64, 8 + 3 * 64 + l * 2)
         fun dw(i: Int) = dep.substring(i * 64, (i + 1) * 64)
         // depositV3 head: depositor, recipient, inputToken, outputToken, inputAmount, outputAmount, destinationChainId, exclusiveRelayer,
         // quoteTimestamp, fillDeadline, exclusivityParameter, message offset, then the message itself (empty) and Across's integrator tag.
-        if (BigInteger(dw(11), 16) != BigInteger.valueOf(0x180) || BigInteger(dw(12), 16).signum() != 0) return null
+        if (BigInteger(dw(11), 16) != BigInteger.valueOf(0x180) || BigInteger(dw(12), 16).signum() != 0) return no("the Across deposit carries a message, which would run code on arrival")
         val suffix = dep.substring(13 * 64)
-        if (suffix.isNotEmpty() && !suffix.startsWith(ACROSS_TAG)) return null
+        if (suffix.isNotEmpty() && !suffix.startsWith(ACROSS_TAG)) return no("the Across deposit ends with an unknown tag")
 
-        return Decoded(
+        val decoded = Decoded(
             operator = exec.operator, execToken = exec.token, execAmount = exec.amount,
-            transferRecipient = addr(tw(0)) ?: return null, transferToken = addr(tw(1)) ?: return null, transferAmount = BigInteger(tw(2), 16),
-            feeToken = addr(fw(0)) ?: return null, feePerMillion = BigInteger(fw(1), 16), feePool = addr(fw(2)) ?: return null,
-            feeRecipient = addr(call.substring(8, 72)) ?: return null,
-            spokePool = addr(aw(0)) ?: return null, depositor = addr(dw(0)) ?: return null, recipient = addr(dw(1)) ?: return null,
-            inputToken = addr(dw(2)) ?: return null, outputToken = addr(dw(3)) ?: return null,
+            transferRecipient = addr(tw(0)) ?: return no("an address in the call is malformed"), transferToken = addr(tw(1)) ?: return no("an address in the call is malformed"), transferAmount = BigInteger(tw(2), 16),
+            feeToken = addr(fw(0)) ?: return no("an address in the call is malformed"), feePerMillion = BigInteger(fw(1), 16), feePool = addr(fw(2)) ?: return no("an address in the call is malformed"),
+            feeRecipient = addr(call.substring(8, 72)) ?: return no("an address in the call is malformed"),
+            spokePool = addr(aw(0)) ?: return no("an address in the call is malformed"), depositor = addr(dw(0)) ?: return no("an address in the call is malformed"), recipient = addr(dw(1)) ?: return no("an address in the call is malformed"),
+            inputToken = addr(dw(2)) ?: return no("an address in the call is malformed"), outputToken = addr(dw(3)) ?: return no("an address in the call is malformed"),
             inputAmount = BigInteger(dw(4), 16), outputAmount = BigInteger(dw(5), 16), destChainId = BigInteger(dw(6), 16)
         )
+        return decoded to null
     }
+
+    /** The first four bytes of each action of a Bridge Settler call, read leniently, to show what was there when the shape is not the captured one. */
+    fun describeActions(inner: String): String = runCatching {
+        if (!inner.startsWith(INNER)) return@runCatching "not execute()"
+        val body = inner.substring(8)
+        val count = BigInteger(body.substring(128, 192), 16).toInt()
+        if (count < 0 || count > 12) return@runCatching "$count actions"
+        (0 until count).joinToString(",") { i ->
+            val off = BigInteger(body.substring(192 + i * 64, 192 + (i + 1) * 64), 16).toInt()
+            val st = 192 + off * 2
+            body.substring(st + 64, st + 64 + 8)
+        } + " (${count} actions)"
+    }.getOrDefault("unreadable")
 
     /** The three actions of BridgeSettler.execute, with every offset canonical and every padding byte zero. Null otherwise. */
     private fun actionsOf(inner: String): List<String>? {
@@ -243,7 +261,8 @@ internal object ZeroXBridgeGuard {
         if (!q.to.equals(holder, true)) return "Unexpected 0x contract address"
         if (q.allowanceTarget != null && !q.allowanceTarget.equals(holder, true)) return "Unexpected 0x allowance target"
         if (q.value.signum() != 0 || q.hasNativeFee) return "The 0x route wants a native-coin payment, which is not supported"
-        val d = decode(q.data) ?: return "Unrecognised 0x bridge call data (${SwapGuard.describeCall(q.data)})"
+        val (decoded, why) = decodeDetailed(q.data)
+        val d = decoded ?: return "Unrecognised 0x bridge call data (${SwapGuard.describeCall(q.data)}): $why"
         if (!d.execToken.equals(sellToken, true) || d.execAmount != amountIn) return "The 0x call moves a different token or amount than you chose"
         if (!d.transferToken.equals(sellToken, true) || d.transferAmount != amountIn || d.transferRecipient != d.operator) {
             return "The 0x bridge does not receive exactly what you chose"

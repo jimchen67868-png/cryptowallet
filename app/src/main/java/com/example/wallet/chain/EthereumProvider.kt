@@ -625,7 +625,11 @@ class EthereumProvider(
             )
             if (err != null && firstError == null) firstError = err
             err == null
-        } ?: throw IllegalStateException(firstError ?: "No 0x route passed the checks")
+        } ?: throw (
+            // a shape the wallet cannot read: hand over 0x's raw reply (public data) so the message can be copied and the new shape examined
+            if (firstError?.startsWith("Unrecognised") == true) ZeroXNoAcrossRoute(firstError!!, offers.raw)
+            else IllegalStateException(firstError ?: "No 0x route passed the checks")
+        )
         val settler = ZeroXBridgeGuard.settlerOf(best.data) ?: throw IllegalStateException("Unrecognised 0x bridge call data")
         check(isGenuineSettler(settler, ZeroXBridgeGuard.BRIDGE_FEATURE)) { "The 0x quote names a contract that is not 0x's registered bridge Settler" }
         return best

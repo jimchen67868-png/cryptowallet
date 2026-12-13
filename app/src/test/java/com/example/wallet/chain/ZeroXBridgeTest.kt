@@ -295,4 +295,25 @@ class ZeroXBridgeTest {
         assertTrue(validateBnb(withData(badRecipient, bnb))!!.contains("different address"))
         assertEquals("0xb9a4e0a41baae159596fa6bd4e73d0dafe3c15d8", ZeroXBridgeGuard.settlerOf(bnb.data))
     }
+
+    @Test fun anUnreadableShapeSaysWhichPartIsUnknown() {
+        val ok = ZeroXBridgeGuard.decodeDetailed(across.data)
+        assertNotNull(ok.first); assertNull(ok.second)
+        // not an AllowanceHolder call at all
+        assertTrue(ZeroXBridgeGuard.decodeDetailed("0xa9059cbb" + "0".repeat(128)).second!!.contains("not an AllowanceHolder exec call"))
+        // another inner function: the message names the inner call and its size
+        val swapped = across.data.replace("3cdfaf67", "11223344")
+        val why = ZeroXBridgeGuard.decodeDetailed(swapped).second!!
+        assertTrue(why, why.contains("inner call 11223344") || why.contains("not an AllowanceHolder exec call"))
+        // a changed action selector is named
+        val changed = across.data.replace("ed850c26", "99999999")
+        val why2 = ZeroXBridgeGuard.decodeDetailed(changed).second!!
+        assertTrue(why2, why2.contains("step 3") || why2.contains("99999999"))
+        // the quote-level message carries the reason
+        val msg = validate(withData(changed))!!
+        assertTrue(msg, msg.startsWith("Unrecognised 0x bridge call data (") && msg.contains("): "))
+        // describing a lenient list of actions
+        assertEquals("not execute()", ZeroXBridgeGuard.describeActions("deadbeef"))
+        assertNotNull(ZeroXBridgeGuard.decodeDetailed(across.data).first)
+    }
 }
