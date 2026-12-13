@@ -309,6 +309,12 @@ class ZeroXBridgeTest {
         val changed = across.data.replace("ed850c26", "99999999")
         val why2 = ZeroXBridgeGuard.decodeDetailed(changed).second!!
         assertTrue(why2, why2.contains("step 3") || why2.contains("99999999"))
+        // a real 0x reply of 2026-12-13 (BNB Chain to Ethereum) offered an "Across" route whose third step is a generic BASIC call to another contract
+        // with only a hash inside: the wallet must say so, and refuse
+        val generic = across.data.replace("ed850c26", "38c9c147")
+        val why3 = ZeroXBridgeGuard.decodeDetailed(generic).second!!
+        assertTrue(why3, why3.contains("generic call to another contract") && why3.contains("does not show where your funds go"))
+        assertNull(ZeroXBridgeGuard.decodeDetailed(generic).first)
         // the quote-level message carries the reason
         val msg = validate(withData(changed))!!
         assertTrue(msg, msg.startsWith("Unrecognised 0x bridge call data (") && msg.contains("): "))

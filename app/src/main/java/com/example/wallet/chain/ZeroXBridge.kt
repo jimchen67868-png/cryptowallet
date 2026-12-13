@@ -168,7 +168,10 @@ internal object ZeroXBridgeGuard {
 
         // 3. BRIDGE_ERC20_TO_ACROSS(spokePool, depositData)
         val a = actions[2]
-        if (!a.startsWith(ACROSS_ACTION) || a.length < 8 + 3 * 64) return no("step 3 is not the Across deposit: ${a.take(8)}, ${a.length / 2} bytes")
+        if (!a.startsWith(ACROSS_ACTION) || a.length < 8 + 3 * 64) return no(
+            if (a.startsWith(BASIC)) "step 3 is a generic call to another contract (${a.take(8)}, ${a.length / 2} bytes) instead of the Across deposit, so the transaction does not show where your funds go"
+            else "step 3 is not the Across deposit: ${a.take(8)}, ${a.length / 2} bytes"
+        )
         fun aw(i: Int) = a.substring(8 + i * 64, 8 + (i + 1) * 64)
         if (BigInteger(aw(1), 16) != BigInteger.valueOf(0x40)) return no("step 3 (Across deposit) has other offsets")
         val len = BigInteger(aw(2), 16)
