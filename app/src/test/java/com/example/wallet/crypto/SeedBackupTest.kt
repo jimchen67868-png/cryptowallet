@@ -73,4 +73,49 @@ class SeedBackupTest {
         assertEquals(24, w.size); assertTrue(SeedGenerator.isValid(w))
         assertEquals(w, SeedBackup.decrypt(SeedBackup.encrypt(w, "a perfectly fine passphrase"), "a perfectly fine passphrase"))
     }
+
+    // ---- private-keys file: the same format, with a header line inside ----
+
+    private val keysLines = listOf(SeedBackup.KeyLine("Ethereum (ETH)", "0xAbC0000000000000000000000000000000000001", "Hex", "11".repeat(32)))
+    private val keysText = SeedBackup.keysFileText("Wallet 1", keysLines)
+    private val keysPass = "keys-passphrase-for-test"
+    private val keysSalt = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88.toByte())
+    private val opensslKeysFile = hex("53616c7465645f5f112233445566778837cba917381b88343d2d53fb49a7ff9c4306d64464e9d25a473b9d75b78e2c98030cf7b601c6003e16ad49d230480a32553f36719f7a47e46ca48cf4e55d50a673477f3c30244f34d7aaaa1e8241b692ed550ae1be6297d1cb401a059c3438f01cabe83e77bdc52c41ec9ea0aa1fc74610c73d4e26bb85ef2d3b3087c55f481d77a31b5b09832d4eacad1a84487f36d3f6625a8c6696cf30791df31aef86d88d6291822ff2303e562235c461b8e1408b059b4c7b62461f582363882a7f0e3d2a0e6dc3dc16d20aeb5a6241971019705fb4c8a6c6f853cf39a2bffad4e5b2f7d5dd6a966724d8fe85db807dd152e4a519033c5d28c2239d9842b0df83e35eccaeab2c638a9176af287ed3f3ed6d05451758fa3c56c212edeba8d2e5f4abcd11c52775f2540355eb67dbc90a154926dc7265f4003fbd2481915cba81c53e6d0ba9")
+
+    @Test fun keysFile_textHasTheHeaderAndEveryKey() {
+        assertTrue(keysText.startsWith(SeedBackup.KEYS_HEADER + "\n"))
+        assertTrue(keysText.contains("key: " + "11".repeat(32)) && keysText.contains("Ethereum (ETH)") && keysText.contains("Wallet: Wallet 1"))
+        assertEquals("Wallet: a b", SeedBackup.keysFileText("a\nb", keysLines).lines()[1])
+    }
+
+    @Test fun keysFile_isByteForByteWhatOpensslWrites_andOpens() {
+        assertTrue(SeedBackup.encryptText(keysText, keysPass, keysSalt).contentEquals(opensslKeysFile))
+        val o = SeedBackup.decryptAny(opensslKeysFile, keysPass)
+        assertTrue(o is SeedBackup.Opened.Keys); assertEquals(keysText, (o as SeedBackup.Opened.Keys).text)
+        assertTrue(SeedBackup.openByHand(SeedBackup.KEYS_FILE_NAME).endsWith("-in cryptowallet-private-keys.enc"))
+    }
+
+    @Test fun keysFile_andPhraseFile_areToldApart() {
+        assertTrue(SeedBackup.decryptAny(opensslFile12, pass12) is SeedBackup.Opened.Phrase)
+        try { SeedBackup.decrypt(opensslKeysFile, keysPass); fail() } catch (e: IllegalArgumentException) { assertTrue(e.message!!, e.message!!.contains("private keys, not a recovery phrase")) }
+        try { SeedBackup.decryptAny(opensslKeysFile, "not the passphrase!!"); fail() } catch (e: IllegalArgumentException) { assertTrue(e.message!!, e.message!!.contains("Wrong passphrase")) }
+        try { SeedBackup.encryptText("just some text", keysPass); fail() } catch (e: IllegalArgumentException) { }
+        // a file of the size of nine accounts still fits
+        val big = SeedBackup.keysFileText("W", List(9) { SeedBackup.KeyLine("Chain $it (X)", "a".repeat(62), "f".repeat(180), "k".repeat(88)) })
+        assertTrue(SeedBackup.encryptText(big, keysPass).size <= SeedBackup.MAX_FILE_BYTES)
+        assertTrue((SeedBackup.decryptAny(SeedBackup.encryptText(big, keysPass), keysPass) as SeedBackup.Opened.Keys).text == big)
+    }
+
+    @Test fun singleKeyFileNames() {
+        assertEquals("cryptowallet-key-bnb-chain.enc", SeedBackup.keyFileName("BNB Chain"))
+        assertEquals("cryptowallet-key-ethereum.enc", SeedBackup.keyFileName("Ethereum"))
+        assertEquals("cryptowallet-key-bitcoin-testnet.enc", SeedBackup.keyFileName("Bitcoin (testnet)"))
+        assertEquals("cryptowallet-key.enc", SeedBackup.keyFileName("***"))
+        assertTrue(SeedBackup.keyFileName("x".repeat(200)).length < 50)
+        // a one-account file is a private-keys file like any other
+        val one = SeedBackup.keysFileText("Wallet 1", listOf(SeedBackup.KeyLine("Solana (SOL)", "Addr", "Base58", "secretkey")))
+        val back = SeedBackup.decryptAny(SeedBackup.encryptText(one, "a perfectly fine passphrase"), "a perfectly fine passphrase")
+        assertEquals(one, (back as SeedBackup.Opened.Keys).text)
+        assertEquals(1, one.lines().count { it.startsWith("  key: ") })
+    }
 }

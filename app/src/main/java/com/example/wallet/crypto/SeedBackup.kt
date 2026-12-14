@@ -26,7 +26,43 @@ object SeedBackup {
     const val FILE_NAME = "cryptowallet-seed-backup.enc"
     const val OPEN_BY_HAND = "openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in $FILE_NAME"
     /** A backup file is tiny; anything bigger is not one and is not even read. */
-    const val MAX_FILE_BYTES = 4096
+    const val MAX_FILE_BYTES = 16384
+    const val KEYS_FILE_NAME = "cryptowallet-private-keys.enc"
+    /** First line of the text inside a private-keys file; it tells such a file from a recovery-phrase file after decrypting. */
+    const val KEYS_HEADER = "CryptoWallet private keys v1"
+
+    /** A file name for one account's key, from its network name: "BNB Chain" gives cryptowallet-key-bnb-chain.enc. */
+    fun keyFileName(label: String): String {
+        val slug = label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(24)
+        return if (slug.isEmpty()) "cryptowallet-key.enc" else "cryptowallet-key-$slug.enc"
+    }
+
+    fun openByHand(fileName: String) = "openssl enc -d -aes-256-cbc -pbkdf2 -iter $ITERATIONS -md sha256 -in $fileName"
+
+    /** One account's key for the text file. */
+    class KeyLine(val label: String, val address: String, val format: String, val key: String)
+
+    /** What is decrypted from a file: a recovery phrase, or the text of a private-keys file. */
+    sealed interface Opened {
+        class Phrase(val words: List<String>) : Opened
+        class Keys(val text: String) : Opened
+    }
+
+    /** The readable text that goes inside a private-keys file (it is encrypted before it is written anywhere). */
+    fun keysFileText(walletName: String, lines: List<KeyLine>): String = buildString {
+        appendLine(KEYS_HEADER)
+        appendLine("Wallet: " + walletName.replace('\n', ' ').take(40))
+        appendLine()
+        appendLine("Anyone who reads a key below can take everything in that account. Keep this file and its passphrase apart.")
+        appendLine()
+        for (l in lines) {
+            appendLine(l.label)
+            appendLine("  address: ${l.address}")
+            appendLine("  format: ${l.format}")
+            appendLine("  key: ${l.key}")
+            appendLine()
+        }
+    }
 
     private val MAGIC = "Salted__".toByteArray(Charsets.US_ASCII)
     private const val SALT_LEN = 8
@@ -68,8 +104,29 @@ object SeedBackup {
         }
     }
 
-    /** The words, or an IllegalArgumentException whose message is safe to show. */
-    fun decrypt(file: ByteArray, passphrase: String): List<String> {
+    /** Encrypts the text of a private-keys file exactly like a phrase file (same openssl-compatible format). */
+    fun encryptText(text: String, passphrase: String, salt: ByteArray = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }): ByteArray {
+        require(text.startsWith(KEYS_HEADER)) { "Not a private-keys text" }
+        require(salt.size == SALT_LEN) { "Salt must be $SALT_LEN bytes" }
+        val (key, iv) = keyAndIv(passphrase, salt)
+        val plain = text.toByteArray(Charsets.UTF_8)
+        try {
+            val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            return MAGIC + salt + c.doFinal(plain)
+        } finally {
+            key.fill(0); iv.fill(0); plain.fill(0)
+        }
+    }
+
+    /** The words of a phrase file. A private-keys file is refused here (use [decryptAny]). */
+    fun decrypt(file: ByteArray, passphrase: String): List<String> = when (val o = decryptAny(file, passphrase)) {
+        is Opened.Phrase -> o.words
+        is Opened.Keys -> throw IllegalArgumentException("This backup holds private keys, not a recovery phrase.")
+    }
+
+    /** A phrase file or a private-keys file, or an IllegalArgumentException whose message is safe to show. */
+    fun decryptAny(file: ByteArray, passphrase: String): Opened {
         require(file.size in (MAGIC.size + SALT_LEN + 16)..MAX_FILE_BYTES && (file.size - MAGIC.size - SALT_LEN) % 16 == 0 &&
             file.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) { "This is not an encrypted backup file from this wallet." }
         val salt = file.copyOfRange(MAGIC.size, MAGIC.size + SALT_LEN)
@@ -81,9 +138,11 @@ object SeedBackup {
             c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
             val decrypted: ByteArray = try { c.doFinal(body) } catch (e: GeneralSecurityException) { throw IllegalArgumentException(WRONG) }
             plain = decrypted
-            val words = String(decrypted, Charsets.UTF_8).trim().lowercase().split(Regex("\\s+"))
+            val text = String(decrypted, Charsets.UTF_8)
+            if (text.startsWith(KEYS_HEADER)) return Opened.Keys(text)
+            val words = text.trim().lowercase().split(Regex("\\s+"))
             require(SeedGenerator.isValid(words)) { WRONG }
-            return words
+            return Opened.Phrase(words)
         } finally {
             key.fill(0); iv.fill(0); plain?.fill(0)
         }

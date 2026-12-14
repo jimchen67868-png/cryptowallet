@@ -26,7 +26,7 @@ class MainActivity : FragmentActivity() {
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri -> vm.writePreparedBackup(this, uri) }
 
-    fun pickBackupLocation() = backupPicker.launch(com.example.wallet.crypto.SeedBackup.FILE_NAME)
+    fun pickBackupLocation(fileName: String = com.example.wallet.crypto.SeedBackup.FILE_NAME) = backupPicker.launch(fileName)
 
     private val backupOpener = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()

@@ -238,6 +238,65 @@ class WalletViewModel(
 
     /** The encrypted backup, waiting for the user to pick where to save it. It is encrypted, so keeping it in memory briefly is safe. */
     private var preparedBackup: ByteArray? = null
+    private var preparedIsKeys = false
+    private var preparedFileName = com.example.wallet.crypto.SeedBackup.FILE_NAME
+
+    /**
+     * Saves ONE account's private key (a row already on screen, so the fingerprint was given) as its own encrypted file. Encrypted before the picker
+     * opens, like the other backup files, because the app locks itself while the picker is open.
+     */
+    fun prepareSingleKeyFile(row: KeyRow, passphrase: String, confirm: String, onReady: (String) -> Unit) {
+        com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
+        val text = com.example.wallet.crypto.SeedBackup.keysFileText(
+            activeWallet?.name ?: "Wallet",
+            listOf(com.example.wallet.crypto.SeedBackup.KeyLine("${row.chain.label} (${row.chain.symbol})", row.address, row.format, row.key))
+        )
+        val name = com.example.wallet.crypto.SeedBackup.keyFileName(row.chain.label)
+        viewModelScope.launch(guard) {
+            val bytes = runCatching { withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.wallet.crypto.SeedBackup.encryptText(text, passphrase) } }
+                .getOrElse { message = "Could not encrypt the file: ${it.message}"; return@launch }
+            preparedBackup?.fill(0)
+            preparedBackup = bytes
+            preparedIsKeys = true
+            preparedFileName = name
+            onReady(name)
+        }
+    }
+
+    /** The text of an opened private-keys file, on screen. Cleared whenever the app leaves the foreground. */
+    var shownKeyFile by mutableStateOf<String?>(null)
+        private set
+    fun hideKeyFile() { shownKeyFile = null }
+
+    /**
+     * Like [prepareBackupFile], but the file holds the private key of every account of the open wallet (works for a wallet imported from a key too).
+     * Fingerprint first; encrypted here; then [onReady] opens the picker.
+     */
+    fun prepareKeysBackupFile(activity: FragmentActivity, passphrase: String, confirm: String, onReady: () -> Unit) {
+        com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
+        viewModelScope.launch(guard) {
+            val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull() ?: run { message = "Authentication cancelled. No file was written."; return@launch }
+            val s = seedOf(secret)
+            val lines = try {
+                providers.mapNotNull { p ->
+                    p.exportPrivateKey(s)?.let { e ->
+                        com.example.wallet.crypto.SeedBackup.KeyLine("${p.chain.label} (${p.chain.symbol})", p.deriveAddress(s), e.format, e.key)
+                    }
+                }
+            } finally {
+                s.fill(0)
+            }
+            if (lines.isEmpty()) { message = "This wallet has no private keys to save."; return@launch }
+            val text = com.example.wallet.crypto.SeedBackup.keysFileText(activeWallet?.name ?: "Wallet", lines)
+            val bytes = runCatching { withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.wallet.crypto.SeedBackup.encryptText(text, passphrase) } }
+                .getOrElse { message = "Could not encrypt the file: ${it.message}"; return@launch }
+            preparedBackup?.fill(0)
+            preparedBackup = bytes
+            preparedIsKeys = true
+            preparedFileName = com.example.wallet.crypto.SeedBackup.KEYS_FILE_NAME
+            onReady()
+        }
+    }
 
     /**
      * Step 1 of saving a backup file: checks the passphrase, asks for the fingerprint when the phrase comes from the saved wallet, and ENCRYPTS now,
@@ -259,6 +318,8 @@ class WalletViewModel(
                 .getOrElse { message = "Could not encrypt the backup: ${it.message}"; return@launch }
             preparedBackup?.fill(0)
             preparedBackup = bytes
+            preparedIsKeys = false
+            preparedFileName = com.example.wallet.crypto.SeedBackup.FILE_NAME
             onReady()
         }
     }
@@ -277,9 +338,15 @@ class WalletViewModel(
                 }
             }
             bytes.fill(0)
+            val keys = preparedIsKeys
+            val savedName = preparedFileName
             message = result.fold(
-                { "Encrypted backup file saved. The passphrase is NOT stored anywhere: keep it apart from the file. Your written words remain the main backup.\n\n" +
-                    "To open the file without this app: ${com.example.wallet.crypto.SeedBackup.OPEN_BY_HAND}" },
+                {
+                    if (keys) "Encrypted private-keys file saved. The passphrase is NOT stored anywhere: keep it apart from the file, and never keep the file where others can reach it.\n\n" +
+                        "To open the file without this app: ${com.example.wallet.crypto.SeedBackup.openByHand(savedName)}"
+                    else "Encrypted backup file saved. The passphrase is NOT stored anywhere: keep it apart from the file. Your written words remain the main backup.\n\n" +
+                        "To open the file without this app: ${com.example.wallet.crypto.SeedBackup.openByHand(savedName)}"
+                },
                 { "Could not save the file: ${it.message}" }
             )
         }
@@ -347,14 +414,25 @@ class WalletViewModel(
                         while (n < buf.size) { val r = st.read(buf, n, buf.size - n); if (r < 0) break; n += r }
                         buf.copyOf(n)
                     }
-                    com.example.wallet.crypto.SeedBackup.decrypt(bytes, passphrase)
+                    com.example.wallet.crypto.SeedBackup.decryptAny(bytes, passphrase)
                 }
             }.getOrElse { message = it.message ?: "Could not read the file."; return@launch }
-            if (purpose == OpenPurpose.VIEW) {
-                shownPhrase = words
-            } else {
-                val entry = runCatching { repo.addPhraseWallet(activity, words) }.getOrNull()
-                if (entry == null) message = "Authentication cancelled." else activate(entry, com.example.wallet.data.WalletSecret.Phrase(words))
+            when (words) {
+                is com.example.wallet.crypto.SeedBackup.Opened.Keys -> {
+                    if (purpose == OpenPurpose.VIEW) {
+                        shownKeyFile = words.text
+                    } else {
+                        message = "A private-keys file can't be restored as a wallet here. Use \"Import a private key\" with one of the keys in it (View it first)."
+                    }
+                }
+                is com.example.wallet.crypto.SeedBackup.Opened.Phrase -> {
+                    if (purpose == OpenPurpose.VIEW) {
+                        shownPhrase = words.words
+                    } else {
+                        val entry = runCatching { repo.addPhraseWallet(activity, words.words) }.getOrNull()
+                        if (entry == null) message = "Authentication cancelled." else activate(entry, com.example.wallet.data.WalletSecret.Phrase(words.words))
+                    }
+                }
             }
         }
     }
@@ -512,6 +590,7 @@ class WalletViewModel(
     fun lock(force: Boolean = false) {
         shownPhrase = null // a phrase or key on screen never survives the app leaving the foreground
         shownKeys = null
+        shownKeyFile = null
         if (seed == null && !force) return
         if (seed != null) {
             // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.

@@ -155,6 +155,7 @@ private fun BackupScreen(vm: WalletViewModel, activity: FragmentActivity) {
 private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var save by remember { mutableStateOf(false) }
+    var saveKeys by remember { mutableStateOf(false) }
     if (compact) TextButton(onClick = { menu = true }, modifier = modifier) { Text("Backup") }
     else OutlinedButton(onClick = { save = true }, modifier = modifier) { Text("Save encrypted backup file") }
     if (menu) {
@@ -166,30 +167,37 @@ private fun BackupFileButton(vm: WalletViewModel, activity: FragmentActivity, fr
                     TextButton(onClick = { menu = false; save = true }, modifier = Modifier.fillMaxWidth()) { Text("Save encrypted backup file") }
                     TextButton(onClick = { menu = false; vm.showSavedPhrase(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Show my recovery phrase (fingerprint)") }
                     TextButton(onClick = { menu = false; vm.showPrivateKeys(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Show private keys (fingerprint)") }
+                    TextButton(onClick = { menu = false; saveKeys = true }, modifier = Modifier.fillMaxWidth()) { Text("Save private keys as encrypted file") }
                     TextButton(onClick = {
                         menu = false
                         vm.startOpenBackupFile(OpenPurpose.VIEW)
                         (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
-                    }, modifier = Modifier.fillMaxWidth()) { Text("View the phrase in a backup file") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("View a backup file (phrase or keys)") }
                 }
             },
             confirmButton = { TextButton(onClick = { menu = false }) { Text("Close") } }
         )
     }
     if (save) BackupSaveDialog(vm, activity, fromSavedWallet) { save = false }
+    if (saveKeys) BackupSaveDialog(vm, activity, true, keys = true) { saveKeys = false }
 }
 
 /** Asks for a passphrase, encrypts, then opens the file picker (the result is handled by MainActivity, which survives the auto-lock). */
 @Composable
-private fun BackupSaveDialog(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, onDone: () -> Unit) {
+private fun BackupSaveDialog(vm: WalletViewModel, activity: FragmentActivity, fromSavedWallet: Boolean, keys: Boolean = false, onDone: () -> Unit) {
     var pass by remember { mutableStateOf("") }
     var pass2 by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDone,
-        title = { Text("Encrypted backup file") },
+        title = { Text(if (keys) "Encrypted private-keys file" else "Encrypted backup file") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (keys) Text(
+                    "This file holds the private key of every account in this wallet, which is more dangerous than the recovery phrase for anyone who gets it. " +
+                        "Use it only for importing a single account somewhere else.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
+                )
                 Text(
                     "The file is encrypted (AES-256) with a passphrase you choose now. Whoever has the file and guesses the passphrase can take your funds: " +
                         "use a long passphrase you do not reuse, keep it apart from the file, and do not put the file anywhere you do not control. " +
@@ -215,7 +223,9 @@ private fun BackupSaveDialog(vm: WalletViewModel, activity: FragmentActivity, fr
                 if (problem == null) {
                     val p = pass; val p2 = pass2
                     onDone()
-                    vm.prepareBackupFile(activity, p, p2, fromSavedWallet) { (activity as? com.example.wallet.MainActivity)?.pickBackupLocation() }
+                    if (keys) vm.prepareKeysBackupFile(activity, p, p2) {
+                        (activity as? com.example.wallet.MainActivity)?.pickBackupLocation(com.example.wallet.crypto.SeedBackup.KEYS_FILE_NAME)
+                    } else vm.prepareBackupFile(activity, p, p2, fromSavedWallet) { (activity as? com.example.wallet.MainActivity)?.pickBackupLocation() }
                 }
             }) { Text("Choose where to save") }
         },
@@ -247,7 +257,22 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
             dismissButton = { TextButton(onClick = { pass = ""; vm.cancelOpenBackup() }) { Text("Cancel") } }
         )
     }
+    vm.shownKeyFile?.let { text ->
+        AlertDialog(
+            onDismissRequest = { vm.hideKeyFile() },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            title = { Text("Private-keys file") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.hideKeyFile() }) { Text("Close") } }
+        )
+    }
     vm.shownKeys?.let { rows ->
+        var saving by remember { mutableStateOf<WalletViewModel.KeyRow?>(null) }
+        saving?.let { r -> SingleKeySaveDialog(vm, activity, r) { saving = null } }
         AlertDialog(
             onDismissRequest = { vm.hideKeys() },
             properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
@@ -271,7 +296,10 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
                                     if (visible) r.key else "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
                                     style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                                 )
-                                TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") }
+                                Row {
+                                    TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") }
+                                    TextButton(onClick = { saving = r }) { Text("Save as file") }
+                                }
                             }
                         }
                     }
@@ -1362,4 +1390,49 @@ private fun ImportKeyScreen(vm: WalletViewModel, activity: FragmentActivity) {
         Button(onClick = { val k = key; key = ""; vm.importPrivateKey(activity, k) }, modifier = Modifier.fillMaxWidth()) { Text("Import") }
         TextButton(onClick = vm::back) { Text("Back") }
     }
+}
+
+/** Passphrase for a file holding ONE account's private key; then the file picker opens (its result is handled by MainActivity). */
+@Composable
+private fun SingleKeySaveDialog(vm: WalletViewModel, activity: FragmentActivity, row: WalletViewModel.KeyRow, onDone: () -> Unit) {
+    var pass by remember { mutableStateOf("") }
+    var pass2 by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+        title = { Text("Save ${row.chain.label} key as file") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "The file holds only the private key of this one account, encrypted (AES-256) with a passphrase you choose now. Anyone who has the file and guesses " +
+                        "the passphrase can take that account's funds: use a long passphrase you do not reuse, keep it apart from the file, and keep the file somewhere only you can reach. " +
+                        "The passphrase is not stored.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = pass, onValueChange = { pass = it; problem = null }, label = { Text("Passphrase (12+ characters)") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pass2, onValueChange = { pass2 = it; problem = null }, label = { Text("Repeat passphrase") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
+                )
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                problem = com.example.wallet.crypto.SeedBackup.passphraseProblem(pass, pass2)
+                if (problem == null) {
+                    val p = pass; val p2 = pass2
+                    onDone()
+                    vm.prepareSingleKeyFile(row, p, p2) { name -> (activity as? com.example.wallet.MainActivity)?.pickBackupLocation(name) }
+                }
+            }) { Text("Choose where to save") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } }
+    )
 }
