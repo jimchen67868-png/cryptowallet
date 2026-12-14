@@ -263,6 +263,15 @@ class WalletViewModel(
         }
     }
 
+    /** Accounts found in a private-keys file the user is importing, when it holds several different keys and one has to be chosen. */
+    var importChoices by mutableStateOf<List<com.example.wallet.crypto.SeedBackup.KeyLine>?>(null)
+        private set
+    fun cancelImportChoices() { importChoices = null }
+    fun importChosenKey(activity: FragmentActivity, line: com.example.wallet.crypto.SeedBackup.KeyLine) {
+        importChoices = null
+        importPrivateKey(activity, line.key)
+    }
+
     /** The text of an opened private-keys file, on screen. Cleared whenever the app leaves the foreground. */
     var shownKeyFile by mutableStateOf<String?>(null)
         private set
@@ -422,7 +431,12 @@ class WalletViewModel(
                     if (purpose == OpenPurpose.VIEW) {
                         shownKeyFile = words.text
                     } else {
-                        message = "A private-keys file can't be restored as a wallet here. Use \"Import a private key\" with one of the keys in it (View it first)."
+                        val found = com.example.wallet.crypto.SeedBackup.distinctKeys(words.text)
+                        when {
+                            found.isEmpty() -> message = "No usable private key was found in this file."
+                            found.size == 1 -> importPrivateKey(activity, found.first().key)
+                            else -> importChoices = found
+                        }
                     }
                 }
                 is com.example.wallet.crypto.SeedBackup.Opened.Phrase -> {
@@ -591,6 +605,7 @@ class WalletViewModel(
         shownPhrase = null // a phrase or key on screen never survives the app leaving the foreground
         shownKeys = null
         shownKeyFile = null
+        importChoices = null
         if (seed == null && !force) return
         if (seed != null) {
             // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.

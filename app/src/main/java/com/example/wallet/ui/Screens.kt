@@ -257,6 +257,29 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
             dismissButton = { TextButton(onClick = { pass = ""; vm.cancelOpenBackup() }) { Text("Cancel") } }
         )
     }
+    vm.importChoices?.let { lines ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelImportChoices() },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            title = { Text("Which account to import?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This file holds several different keys. Each one becomes its own wallet (a key works on every network of its kind). Pick one; import more afterwards if you need them.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    lines.forEach { l ->
+                        Column {
+                            Text(l.label, style = MaterialTheme.typography.titleSmall)
+                            Text(l.address, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { vm.importChosenKey(activity, l) }) { Text("Import this key") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.cancelImportChoices() }) { Text("Cancel") } }
+        )
+    }
     vm.shownKeyFile?.let { text ->
         AlertDialog(
             onDismissRequest = { vm.hideKeyFile() },
@@ -368,7 +391,7 @@ private fun ImportScreen(vm: WalletViewModel, activity: FragmentActivity) {
         OutlinedButton(onClick = {
             vm.startOpenBackupFile(OpenPurpose.IMPORT)
             (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()
-        }, modifier = Modifier.fillMaxWidth()) { Text("Import from encrypted backup file") }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Import from encrypted backup file (phrase or private key)") }
         OutlinedButton(onClick = {
             vm.startOpenBackupFile(OpenPurpose.VIEW)
             (activity as? com.example.wallet.MainActivity)?.pickBackupFileToOpen()

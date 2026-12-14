@@ -104,6 +104,42 @@ object SeedBackup {
         }
     }
 
+    /** The accounts in the text of a private-keys file (empty if it is not one). Reads only the lines this wallet wrote. */
+    fun parseKeysFile(text: String): List<KeyLine> {
+        val lines = text.lines()
+        if (lines.firstOrNull() != KEYS_HEADER) return emptyList()
+        val out = ArrayList<KeyLine>()
+        var label = ""; var address = ""; var format = ""
+        for (l in lines.drop(1)) {
+            when {
+                l.startsWith("  address: ") -> address = l.removePrefix("  address: ").trim()
+                l.startsWith("  format: ") -> format = l.removePrefix("  format: ").trim()
+                l.startsWith("  key: ") -> {
+                    val key = l.removePrefix("  key: ").trim()
+                    if (key.isNotEmpty()) out += KeyLine(label, address, format, key)
+                }
+                l.isNotBlank() && !l.startsWith(" ") -> label = l.trim()
+            }
+        }
+        return out
+    }
+
+    /**
+     * One account per distinct key whose text can be read as a private key. Hex and WIF lines of one secp256k1 key (a wallet imported from a key lists
+     * it on every network) count once; an account that came from a recovery phrase has a different key on each network, so each counts.
+     */
+    fun distinctKeys(text: String): List<KeyLine> {
+        val seen = HashSet<String>()
+        val out = ArrayList<KeyLine>()
+        for (l in parseKeysFile(text)) {
+            val p = runCatching { ImportedKey.parse(l.key) }.getOrNull() ?: continue
+            val id = p.curve.name + ":" + p.key.joinToString("") { "%02x".format(it) }
+            p.key.fill(0)
+            if (seen.add(id)) out += l
+        }
+        return out
+    }
+
     /** Encrypts the text of a private-keys file exactly like a phrase file (same openssl-compatible format). */
     fun encryptText(text: String, passphrase: String, salt: ByteArray = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }): ByteArray {
         require(text.startsWith(KEYS_HEADER)) { "Not a private-keys text" }

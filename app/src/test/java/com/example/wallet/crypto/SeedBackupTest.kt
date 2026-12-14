@@ -118,4 +118,28 @@ class SeedBackupTest {
         assertEquals(one, (back as SeedBackup.Opened.Keys).text)
         assertEquals(1, one.lines().count { it.startsWith("  key: ") })
     }
+
+    @Test fun keysFile_canBeReadBackIntoAccounts() {
+        val lines = listOf(
+            SeedBackup.KeyLine("Ethereum (ETH)", "0xaaa", "Hex", "0".repeat(63) + "1"),
+            SeedBackup.KeyLine("Bitcoin (BTC)", "bc1qaaa", "WIF", "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"),   // the same key as the first
+            SeedBackup.KeyLine("Litecoin (LTC)", "ltc1qaaa", "WIF", "cMahea7zqjxrtgAbB7LSGbcQUr1uX1ojuat9jZodMN87JcbXMTcA"), // and again (testnet form)
+            SeedBackup.KeyLine("Tron (TRX)", "Taaa", "Hex", "KyZpNDKnfs94vbrwhJneDi77V6jF64PWPF8x5cdJb8ifgg2DUc9d"),         // a different key
+            SeedBackup.KeyLine("Broken", "x", "Hex", "notakey")
+        )
+        val text = SeedBackup.keysFileText("Wallet 1", lines)
+        val parsed = SeedBackup.parseKeysFile(text)
+        assertEquals(5, parsed.size)
+        assertEquals(listOf("Ethereum (ETH)", "Bitcoin (BTC)", "Litecoin (LTC)", "Tron (TRX)", "Broken"), parsed.map { it.label })
+        assertEquals("bc1qaaa", parsed[1].address); assertEquals("WIF", parsed[1].format)
+        // one account per distinct readable key: the repeated key counts once, the broken line is skipped
+        assertEquals(listOf("Ethereum (ETH)", "Tron (TRX)"), SeedBackup.distinctKeys(text).map { it.label })
+    }
+
+    @Test fun notAKeysFile_givesNothing() {
+        assertTrue(SeedBackup.parseKeysFile("abandon abandon about").isEmpty())
+        assertTrue(SeedBackup.parseKeysFile("").isEmpty())
+        assertTrue(SeedBackup.parseKeysFile("something\n" + SeedBackup.KEYS_HEADER + "\n  key: abc").isEmpty())
+        assertTrue(SeedBackup.distinctKeys(SeedBackup.KEYS_HEADER + "\nX\n  key: \n").isEmpty())
+    }
 }
