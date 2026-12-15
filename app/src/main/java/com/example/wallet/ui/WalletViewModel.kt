@@ -693,6 +693,23 @@ class WalletViewModel(
         return null
     }
 
+    /** Mainnet limit for a quoted swap: valued by what is sent, or by what is received when the sent token has no price. */
+    private fun limitErrorSwap(q: SwapQuote): String? {
+        if (network != Network.MAINNET) return null
+        val inUsd = priceOf(q.chain, q.from.id)?.let { q.amountIn.toDouble() * it }
+        val outUsd = (priceOf(q.chain, q.to.id) ?: if (q.to.id != null) com.example.wallet.data.UsdLimit.stablePrice(q.to.symbol) else null)?.let { q.expectedOut.toDouble() * it }
+        return com.example.wallet.data.UsdLimit.error(inUsd, outUsd, AppConfig.MAINNET_TX_LIMIT_USD)
+    }
+
+    /** The same for a quoted bridge. The received side is priced when it is the destination's own coin or a dollar stablecoin. */
+    private fun limitErrorBridge(q: BridgeQuote): String? {
+        if (network != Network.MAINNET) return null
+        val inUsd = priceOf(q.chain, q.from.id)?.let { q.amountIn.toDouble() * it }
+        val outPrice = if (q.outSymbol.equals(q.destChain.symbol, ignoreCase = true)) priceOf(q.destChain, null) else com.example.wallet.data.UsdLimit.stablePrice(q.outSymbol)
+        val outUsd = outPrice?.let { q.amountOut.toDouble() * it }
+        return com.example.wallet.data.UsdLimit.error(inUsd, outUsd, AppConfig.MAINNET_TX_LIMIT_USD)
+    }
+
     // ---- prices ----
     private fun refreshPrices() {
         viewModelScope.launch(guard) {
@@ -736,11 +753,15 @@ class WalletViewModel(
         val shortfall = if (balance != null && amount > balance)
             "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent."
         else null
-        limitError(chain, from?.id, amount)?.let { message = it; return }
+        // An unpriced token is checked on the quote instead (valued by what it would be swapped for).
+        if (priceOf(chain, from?.id) != null) limitError(chain, from?.id, amount)?.let { message = it; return }
         sending = true
         viewModelScope.launch(guard) {
             runCatching { provider.quoteSwap(acc.address, fromAsset, to, amount) }
-                .onSuccess { pendingSwap = it; swapShortfall = shortfall }
+                .onSuccess { q ->
+                    val over = limitErrorSwap(q)
+                    if (over != null) message = over else { pendingSwap = q; swapShortfall = shortfall }
+                }
                 .onFailure { message = it.message ?: "Could not get a quote" }
             sending = false
         }
@@ -761,7 +782,7 @@ class WalletViewModel(
                 return@launch
             }
             // Re-apply the USD cap right before signing.
-            limitError(q.chain, q.from.id, q.amountIn)?.let { message = it; s.fill(0); return@launch }
+            limitErrorSwap(q)?.let { message = it; s.fill(0); return@launch }
             sending = true
             val r = runCatching { provider.executeSwap(s, q) }
             s.fill(0)
@@ -881,7 +902,8 @@ class WalletViewModel(
         val shortfall = if (balance != null && amount > balance)
             "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent."
         else null
-        limitError(chain, from?.id, amount)?.let { message = it; return }
+        // An unpriced token is checked on the quote instead (valued by what it would be bridged to).
+        if (priceOf(chain, from?.id) != null) limitError(chain, from?.id, amount)?.let { message = it; return }
         val destAddress = accounts.firstOrNull { it.chain == dest }?.address
         if (destAddress == null) { message = "No ${dest.label} address in this wallet"; return }
         // The optional NEAR Intents route: chosen by the user, or the only route to that network. Native coin only, capped.
@@ -923,7 +945,10 @@ class WalletViewModel(
                 if (viaNear || (viaSwapKit && from == null)) nearLossCheck(q) // coin to coin: compare the payout with the amount sent at the app's own prices
                 q to (if (viaNear || viaSwapKit || viaStargate) null else thenSwapTo?.let { buildCombo(q, it, acc.address) })
             }
-                .onSuccess { (q, combo) -> pendingBridge = q; pendingCombo = combo; bridgeShortfall = shortfall }
+                .onSuccess { (q, combo) ->
+                    val over = limitErrorBridge(q)
+                    if (over != null) message = over else { pendingBridge = q; pendingCombo = combo; bridgeShortfall = shortfall }
+                }
                 .onFailure { e ->
                     // For a 0x route the wallet cannot sign yet, Copy hands over 0x's raw reply (public data) so the route can be examined.
                     copyPayload = (e as? com.example.wallet.chain.ZeroXNoAcrossRoute)?.let { (it.message ?: "") + "\n\n" + it.raw }
@@ -1069,7 +1094,7 @@ class WalletViewModel(
                 s.fill(0)
                 return@launch
             }
-            limitError(q.chain, q.from.id, q.amountIn)?.let { message = it; s.fill(0); return@launch }
+            limitErrorBridge(q)?.let { message = it; s.fill(0); return@launch }
 
             // Snapshot the destination balances BEFORE sending: arrival is detected as a rise above this baseline.
             val baseline: List<ArrivalCandidate>? = if (combo == null) null else {
