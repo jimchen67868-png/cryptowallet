@@ -257,29 +257,6 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
             dismissButton = { TextButton(onClick = { pass = ""; vm.cancelOpenBackup() }) { Text("Cancel") } }
         )
     }
-    vm.importChoices?.let { lines ->
-        AlertDialog(
-            onDismissRequest = { vm.cancelImportChoices() },
-            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
-            title = { Text("Which account to import?") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "This file holds several different keys. Each one becomes its own wallet (a key works on every network of its kind). Pick one; import more afterwards if you need them.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    lines.forEach { l ->
-                        Column {
-                            Text(l.label, style = MaterialTheme.typography.titleSmall)
-                            Text(l.address, style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { vm.importChosenKey(activity, l) }) { Text("Import this key") }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.cancelImportChoices() }) { Text("Cancel") } }
-        )
-    }
     vm.shownKeyFile?.let { text ->
         AlertDialog(
             onDismissRequest = { vm.hideKeyFile() },
@@ -1339,18 +1316,27 @@ private fun WalletsDialog(vm: WalletViewModel, activity: FragmentActivity, onDis
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 vm.wallets.forEach { w ->
                     val open = w.id == vm.activeWalletId
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { onDismiss(); vm.switchWallet(activity, w.id) }, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { onDismiss(); vm.switchWallet(activity, w.id) }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text((if (open) "\u2713 " else "") + w.name)
                                 Text(
-                                    if (w.kind == com.example.wallet.data.WalletKind.KEY) "Imported private key" else "Recovery phrase",
+                                    when {
+                                        w.kind != com.example.wallet.data.WalletKind.KEY -> "Recovery phrase"
+                                        w.slots != null -> "Imported keys: " + com.example.wallet.crypto.KeySlot.parseList(w.slots).joinToString(", ") { it.label }
+                                        else -> "Imported private key (every network of its type)"
+                                    },
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
-                        TextButton(onClick = { newName = w.name; renaming = w }) { Text("Rename") }
-                        if (!open) TextButton(onClick = { removing = w }) { Text("Remove") }
+                        Row {
+                            TextButton(onClick = { newName = w.name; renaming = w }) { Text("Rename") }
+                            if (w.kind == com.example.wallet.data.WalletKind.KEY && w.slots != null) {
+                                TextButton(onClick = { onDismiss(); vm.startAddKey(w.id) }) { Text("Add key") }
+                            }
+                            if (!open) TextButton(onClick = { removing = w }) { Text("Remove") }
+                        }
                     }
                 }
                 Text(
@@ -1388,29 +1374,69 @@ private fun WalletsDialog(vm: WalletViewModel, activity: FragmentActivity, onDis
     }
 }
 
-/** Import one private key as a new wallet. The key is hidden while typing and never shown again except through "Show private keys". */
+/**
+ * Import one private key, for ONE network (nothing is made for the others), as a new wallet or added to a wallet of imported keys. The key is hidden
+ * while typing and never shown again except through "Show private keys".
+ */
 @Composable
 private fun ImportKeyScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var key by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf<com.example.wallet.crypto.KeySlot?>(null) }
+    var target by remember { mutableStateOf(vm.addKeyTarget) } // null = a new wallet
+    val info = remember(key) {
+        runCatching { com.example.wallet.crypto.ImportedKey.parse(key).let { p -> val r = p.description to p.slots; p.key.fill(0); r } }.getOrNull()
+    }
+    val keyWallets = vm.wallets.filter { it.kind == com.example.wallet.data.WalletKind.KEY && it.slots != null }
+    val chosen = slot?.takeIf { s -> info?.second?.contains(s) == true } ?: info?.second?.singleOrNull()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Import a private key", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Accepted: 64 hex characters (Ethereum, Tron and the other EVM networks), a Bitcoin or Litecoin key in WIF form, or a Solana key (Base58). " +
-                "The wallet will have no recovery phrase. Never import a key someone else sent you or typed into a website.",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            "A hex or WIF key gives this wallet addresses on Ethereum, Base, Arbitrum, Polygon, BNB Chain, Tron, Bitcoin and Litecoin (not Solana). " +
-                "Bitcoin and Litecoin use the key's native SegWit address (bc1... / ltc1...): coins held at its older 1... or 3... addresses are not shown or spendable here. " +
-                "A Solana key gives a Solana wallet only.",
+            "Accepted: 64 hex characters (Ethereum-style or Tron), a Bitcoin or Litecoin key in WIF form, or a Solana key (Base58). " +
+                "Only the network of the key is added: importing an Ethereum key never makes a Bitcoin, Tron or other key. The wallet has no recovery phrase. " +
+                "Never import a key someone else sent you or typed into a website.",
             style = MaterialTheme.typography.bodySmall
         )
         OutlinedTextField(
-            value = key, onValueChange = { key = it }, label = { Text("Private key") }, singleLine = true,
+            value = key, onValueChange = { key = it; slot = null }, label = { Text("Private key") }, singleLine = true,
             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false), modifier = Modifier.fillMaxWidth()
         )
-        Button(onClick = { val k = key; key = ""; vm.importPrivateKey(activity, k) }, modifier = Modifier.fillMaxWidth()) { Text("Import") }
+        if (key.isNotBlank()) Text(if (info == null) "Not recognised yet." else "Recognised: ${info.first}.", style = MaterialTheme.typography.bodySmall)
+        if (info != null && info.second.size > 1) {
+            Text("This key is for:", style = MaterialTheme.typography.titleSmall)
+            info.second.forEach { s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(selected = chosen == s, onClick = { slot = s })
+                    Text(s.label)
+                }
+            }
+        } else if (info != null && chosen != null) {
+            Text("Network: ${chosen.label}", style = MaterialTheme.typography.bodySmall)
+        }
+        if (chosen == com.example.wallet.crypto.KeySlot.BTC || chosen == com.example.wallet.crypto.KeySlot.LTC) {
+            Text(
+                "Bitcoin and Litecoin use this key's native SegWit address (bc1... / ltc1...): coins held at its older 1... or 3... address are not shown or spendable here.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        Text("Put it in:", style = MaterialTheme.typography.titleSmall)
+        if (vm.addKeyTarget == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(selected = target == null, onClick = { target = null })
+                Text("A new wallet")
+            }
+        }
+        keyWallets.filter { vm.addKeyTarget == null || it.id == vm.addKeyTarget }.forEach { w ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(selected = target == w.id, onClick = { target = w.id })
+                Text("${w.name} (" + com.example.wallet.crypto.KeySlot.parseList(w.slots).joinToString(", ") { it.name } + ")")
+            }
+        }
+        Button(
+            onClick = { val k = key; key = ""; vm.importPrivateKey(activity, k, chosen, target) },
+            enabled = info != null && chosen != null,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (target == null) "Import as a new wallet" else "Add to this wallet") }
         TextButton(onClick = vm::back) { Text("Back") }
     }
 }

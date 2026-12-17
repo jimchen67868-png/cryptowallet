@@ -198,6 +198,8 @@ class WalletViewModel(
     private fun chainAllowed(chain: Chain): Boolean {
         val w = activeWallet ?: return true
         if (w.kind != com.example.wallet.data.WalletKind.KEY) return true
+        // a wallet of imported keys has accounts only on the networks of the keys it holds
+        if (w.slots != null) return com.example.wallet.data.WalletSlots.slotOf(chain) in com.example.wallet.crypto.KeySlot.parseList(w.slots)
         return when (w.curve) {
             "ed25519" -> chain == Chain.SOL
             "secp256k1" -> chain != Chain.SOL
@@ -224,7 +226,7 @@ class WalletViewModel(
             Screen.ConfirmBackup -> Screen.ShowBackup
             Screen.NetworkSettings -> Screen.Home
             Screen.MainnetWarning -> Screen.NetworkSettings
-            Screen.ImportKey -> Screen.Import
+            Screen.ImportKey -> if (addKeyTarget != null) { addKeyTarget = null; if (seed != null) Screen.Home else Screen.Locked } else Screen.Import
             else -> { pendingWords = emptyList(); Screen.Welcome }
         }
     }
@@ -263,14 +265,10 @@ class WalletViewModel(
         }
     }
 
-    /** Accounts found in a private-keys file the user is importing, when it holds several different keys and one has to be chosen. */
-    var importChoices by mutableStateOf<List<com.example.wallet.crypto.SeedBackup.KeyLine>?>(null)
+    /** The wallet of imported keys that a key is being added to (null while a new wallet is made from the key). */
+    var addKeyTarget by mutableStateOf<String?>(null)
         private set
-    fun cancelImportChoices() { importChoices = null }
-    fun importChosenKey(activity: FragmentActivity, line: com.example.wallet.crypto.SeedBackup.KeyLine) {
-        importChoices = null
-        importPrivateKey(activity, line.key)
-    }
+    fun startAddKey(walletId: String) { addKeyTarget = walletId; screen = Screen.ImportKey }
 
     /** The text of an opened private-keys file, on screen. Cleared whenever the app leaves the foreground. */
     var shownKeyFile by mutableStateOf<String?>(null)
@@ -319,6 +317,7 @@ class WalletViewModel(
                 when (val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull()) {
                     null -> { message = "Authentication cancelled. No file was written."; return@launch }
                     is com.example.wallet.data.WalletSecret.Key -> { secret.key.fill(0); message = NO_PHRASE; return@launch }
+                    is com.example.wallet.data.WalletSecret.Keys -> { secret.keys.values.forEach { it.fill(0) }; message = NO_PHRASE; return@launch }
                     is com.example.wallet.data.WalletSecret.Phrase -> secret.words
                 }
             } else pendingWords
@@ -393,6 +392,7 @@ class WalletViewModel(
             when (val secret = runCatching { repo.unlock(activity, activeWalletId) }.getOrNull()) {
                 null -> message = "Authentication cancelled."
                 is com.example.wallet.data.WalletSecret.Key -> { secret.key.fill(0); message = NO_PHRASE }
+                is com.example.wallet.data.WalletSecret.Keys -> { secret.keys.values.forEach { it.fill(0) }; message = NO_PHRASE }
                 is com.example.wallet.data.WalletSecret.Phrase -> shownPhrase = secret.words
             }
         }
@@ -431,12 +431,9 @@ class WalletViewModel(
                     if (purpose == OpenPurpose.VIEW) {
                         shownKeyFile = words.text
                     } else {
-                        val found = com.example.wallet.crypto.SeedBackup.distinctKeys(words.text)
-                        when {
-                            found.isEmpty() -> message = "No usable private key was found in this file."
-                            found.size == 1 -> importPrivateKey(activity, found.first().key)
-                            else -> importChoices = found
-                        }
+                        val imp = com.example.wallet.crypto.SeedBackup.keysBySlot(words.text)
+                        if (imp.keys.isEmpty()) message = "No usable private key was found in this file."
+                        else importKeysWallet(activity, imp.keys, imp.skipped)
                     }
                 }
                 is com.example.wallet.crypto.SeedBackup.Opened.Phrase -> {
@@ -480,15 +477,52 @@ class WalletViewModel(
         }
     }
 
-    /** Makes a wallet from one private key (hex, Bitcoin or Litecoin WIF, or Solana). Nothing about the key is kept in the message or the log. */
-    fun importPrivateKey(activity: FragmentActivity, text: String) {
+    /**
+     * Imports one private key for ONE network slot (nothing is made for the other networks). With [targetWalletId] null it becomes a new wallet; otherwise it
+     * is added to that wallet of imported keys. Nothing about the key is kept in the message or the log.
+     */
+    fun importPrivateKey(activity: FragmentActivity, text: String, slot: com.example.wallet.crypto.KeySlot? = null, targetWalletId: String? = null) {
         val parsed = try { com.example.wallet.crypto.ImportedKey.parse(text) } catch (e: IllegalArgumentException) { message = e.message ?: "Not a valid private key."; return }
+        val chosen = slot ?: parsed.slots.singleOrNull()
+        if (chosen == null) { parsed.key.fill(0); message = "Choose which network this key is for."; return }
+        if (chosen !in parsed.slots) { parsed.key.fill(0); message = "That key cannot be used for ${chosen.label}."; return }
         viewModelScope.launch(guard) {
-            val entry = runCatching { repo.addKeyWallet(activity, parsed) }.getOrNull()
-            if (entry == null) { parsed.key.fill(0); message = "Could not save the wallet. Authentication cancelled?"; return@launch }
-            activate(entry, com.example.wallet.data.WalletSecret.Key(parsed.curve, parsed.key))
-            message = "Wallet imported from ${parsed.description}. It has no recovery phrase: keep the private key safe. " +
-                "Bitcoin and Litecoin use this key's native SegWit address (bc1... / ltc1...); coins at its older 1... or 3... addresses are not shown or spendable here."
+            if (targetWalletId == null) {
+                val keys = mapOf(chosen to parsed.key)
+                val entry = runCatching { repo.addKeysWallet(activity, keys) }.getOrNull()
+                if (entry == null) { parsed.key.fill(0); message = "Could not save the wallet. Authentication cancelled?"; return@launch }
+                activate(entry, com.example.wallet.data.WalletSecret.Keys(keys))
+                message = "Wallet imported with a ${chosen.label} key. Only that network was added; nothing was made for any other network. " +
+                    "It has no recovery phrase: keep the private key safe. Add more keys from Wallets." +
+                    if (chosen == com.example.wallet.crypto.KeySlot.BTC || chosen == com.example.wallet.crypto.KeySlot.LTC)
+                        " Bitcoin and Litecoin use this key's native SegWit address (bc1... / ltc1...); coins at its older 1... or 3... address are not shown or spendable here."
+                    else ""
+            } else {
+                val result = runCatching { repo.addKeyToWallet(activity, targetWalletId, chosen, parsed.key) }
+                parsed.key.fill(0)
+                val pair = result.getOrElse { message = it.message ?: "Could not add the key."; return@launch }
+                if (pair == null) { message = "Authentication cancelled. No key was added."; return@launch }
+                wallets = repo.wallets()
+                addKeyTarget = null
+                if (targetWalletId == activeWalletId && seed != null) {
+                    startSession(pair.second)
+                } else {
+                    screen = if (seed != null) Screen.Home else Screen.Locked
+                }
+                message = "Added a ${chosen.label} key to ${pair.first.name}." + if (targetWalletId != activeWalletId) " Open that wallet to use it." else ""
+            }
+        }
+    }
+
+    /** One new wallet from the keys of a private-keys file, one key per network. */
+    private fun importKeysWallet(activity: FragmentActivity, keys: Map<com.example.wallet.crypto.KeySlot, ByteArray>, skipped: Int) {
+        viewModelScope.launch(guard) {
+            val entry = runCatching { repo.addKeysWallet(activity, keys) }.getOrNull()
+            if (entry == null) { keys.values.forEach { it.fill(0) }; message = "Could not save the wallet. Authentication cancelled?"; return@launch }
+            val names = keys.keys.joinToString(", ") { it.label }
+            activate(entry, com.example.wallet.data.WalletSecret.Keys(keys))
+            message = "Wallet imported with keys for: $names. Nothing was made for other networks." +
+                if (skipped > 0) " $skipped line(s) in the file did not fit their network and were skipped." else ""
         }
     }
 
@@ -559,6 +593,7 @@ class WalletViewModel(
         activeWalletId = entry.id
         settings.activeWalletId = entry.id
         addingWallet = false
+        addKeyTarget = null
         startSession(secret)
     }
 
@@ -578,6 +613,7 @@ class WalletViewModel(
     private fun seedOf(secret: com.example.wallet.data.WalletSecret): ByteArray = when (secret) {
         is com.example.wallet.data.WalletSecret.Phrase -> SeedGenerator.toSeed(secret.words)
         is com.example.wallet.data.WalletSecret.Key -> com.example.wallet.crypto.ImportedKey.seedFor(secret.curve, secret.key).also { secret.key.fill(0) }
+        is com.example.wallet.data.WalletSecret.Keys -> com.example.wallet.crypto.ImportedKey.seedForSlots(secret.keys).also { secret.keys.values.forEach { k -> k.fill(0) } }
     }
 
     private fun startSession(secret: com.example.wallet.data.WalletSecret) {
@@ -605,7 +641,6 @@ class WalletViewModel(
         shownPhrase = null // a phrase or key on screen never survives the app leaving the foreground
         shownKeys = null
         shownKeyFile = null
-        importChoices = null
         if (seed == null && !force) return
         if (seed != null) {
             // A real session is ending: remember the page so the user comes back to it. Pages with secrets or half-done setup are never remembered.

@@ -140,6 +140,41 @@ object SeedBackup {
         return out
     }
 
+    class KeysImport(val keys: Map<KeySlot, ByteArray>, val skipped: Int)
+
+    private fun slotForLabel(label: String): KeySlot? {
+        val l = label.lowercase()
+        return when {
+            "bitcoin" in l -> KeySlot.BTC
+            "litecoin" in l -> KeySlot.LTC
+            "tron" in l -> KeySlot.TRX
+            "solana" in l -> KeySlot.SOL
+            else -> null // Ethereum, Base, Arbitrum, Polygon, BNB Chain: the EVM slot
+        }
+    }
+
+    /**
+     * The keys of a private-keys file, one per network slot, ready to become ONE wallet. The slot of a line comes from its network name and must suit the
+     * key's format. Networks that share a slot (all the EVM ones) list the same key: the first is used and a different one counts as skipped. Lines whose
+     * key cannot be read are ignored; lines whose key does not suit their network are skipped.
+     */
+    fun keysBySlot(text: String): KeysImport {
+        val out = LinkedHashMap<KeySlot, ByteArray>()
+        var skipped = 0
+        for (l in parseKeysFile(text)) {
+            val p = runCatching { ImportedKey.parse(l.key) }.getOrNull() ?: continue
+            val wanted = slotForLabel(l.label) ?: if (KeySlot.EVM in p.slots) KeySlot.EVM else p.slots.singleOrNull()
+            if (wanted == null || wanted !in p.slots) { skipped++; p.key.fill(0); continue }
+            val have = out[wanted]
+            when {
+                have == null -> out[wanted] = p.key
+                have.contentEquals(p.key) -> p.key.fill(0)
+                else -> { skipped++; p.key.fill(0) }
+            }
+        }
+        return KeysImport(out, skipped)
+    }
+
     /** Encrypts the text of a private-keys file exactly like a phrase file (same openssl-compatible format). */
     fun encryptText(text: String, passphrase: String, salt: ByteArray = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }): ByteArray {
         require(text.startsWith(KEYS_HEADER)) { "Not a private-keys text" }

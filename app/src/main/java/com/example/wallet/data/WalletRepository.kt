@@ -2,6 +2,7 @@ package com.example.wallet.data
 
 import androidx.fragment.app.FragmentActivity
 import com.example.wallet.crypto.ImportedKey
+import com.example.wallet.crypto.KeySlot
 import com.example.wallet.crypto.SeedGenerator
 import com.example.wallet.security.BiometricAuthenticator
 import com.example.wallet.security.SecureSeedStore
@@ -28,7 +29,34 @@ class WalletRepository(
         return entry
     }
 
-    /** A wallet from one imported private key. */
+    /** A wallet of imported keys: one key per network slot, and nothing else. */
+    suspend fun addKeysWallet(activity: FragmentActivity, keys: Map<KeySlot, ByteArray>): WalletEntry? {
+        if (keys.isEmpty()) return null
+        if (!auth.authenticate(activity, "Secure your wallet")) return null
+        val entry = WalletEntry(newId(), WalletIndex.nextName(store.list()), WalletKind.KEY, null, keys.keys.joinToString(",") { it.name })
+        store.add(entry, WalletSecrets.encodeKeys(keys))
+        return entry
+    }
+
+    /**
+     * Adds one key to a wallet of imported keys. Null if the fingerprint was cancelled. Throws IllegalStateException (message safe to show) if the
+     * wallet cannot take it: not found, an older one-key wallet, or it already has a key for that network.
+     */
+    suspend fun addKeyToWallet(activity: FragmentActivity, id: String, slot: KeySlot, key: ByteArray): Pair<WalletEntry, WalletSecret.Keys>? {
+        if (!auth.authenticate(activity, "Add a key")) return null
+        val entry = store.list().firstOrNull { it.id == id && it.kind == WalletKind.KEY } ?: throw IllegalStateException("That wallet was not found.")
+        if (entry.slots == null) throw IllegalStateException("This wallet was imported with the older all-networks setting. Make a new wallet to add keys one network at a time.")
+        val current = WalletSecrets.decode(store.loadSecret(id) ?: throw IllegalStateException("That wallet could not be read.")) as? WalletSecret.Keys
+            ?: throw IllegalStateException("That wallet could not be read.")
+        if (slot in current.keys) throw IllegalStateException("This wallet already has a ${slot.label} key.")
+        val merged = LinkedHashMap(current.keys)
+        merged[slot] = key
+        val updated = entry.copy(slots = merged.keys.joinToString(",") { it.name })
+        store.update(updated, WalletSecrets.encodeKeys(merged))
+        return updated to WalletSecret.Keys(merged)
+    }
+
+    /** A wallet from one imported private key (older form: every network of its curve). */
     suspend fun addKeyWallet(activity: FragmentActivity, parsed: ImportedKey.Parsed): WalletEntry? {
         if (!auth.authenticate(activity, "Secure your wallet")) return null
         val entry = WalletEntry(newId(), WalletIndex.nextName(store.list()), WalletKind.KEY, WalletSecrets.curveName(parsed.curve))

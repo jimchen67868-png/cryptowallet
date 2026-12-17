@@ -74,6 +74,25 @@ class SecureSeedStore(context: Context) {
         }
     }
 
+    /** Replaces one wallet's secret and entry (used to add a key to a wallet of imported keys). Needs the user to have just authenticated. */
+    fun update(entry: WalletEntry, secret: String) {
+        val current = list()
+        require(current.any { it.id == entry.id }) { "Unknown wallet" }
+        val plain = secret.toByteArray(Charsets.UTF_8)
+        try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val ciphertext = cipher.doFinal(plain)
+            prefs.edit()
+                .putString(ivKey(entry.id), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .putString(ctKey(entry.id), Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+                .apply()
+            saveIndex(current.map { if (it.id == entry.id) entry else it })
+        } finally {
+            plain.fill(0)
+        }
+    }
+
     fun rename(id: String, name: String) = saveIndex(list().map { if (it.id == id) it.copy(name = name) else it })
 
     /** Removes one wallet's secret and entry. Removing the last wallet also deletes the Keystore key. */
