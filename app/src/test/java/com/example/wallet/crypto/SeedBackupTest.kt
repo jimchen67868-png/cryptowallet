@@ -142,4 +142,18 @@ class SeedBackupTest {
         assertTrue(SeedBackup.parseKeysFile("something\n" + SeedBackup.KEYS_HEADER + "\n  key: abc").isEmpty())
         assertTrue(SeedBackup.distinctKeys(SeedBackup.KEYS_HEADER + "\nX\n  key: \n").isEmpty())
     }
+
+    @Test fun aChosenSetOfAccountsMakesOneFile() {
+        assertEquals("cryptowallet-key-bitcoin.enc", SeedBackup.keysFileNameFor(listOf("Bitcoin")))
+        assertEquals("cryptowallet-keys-3.enc", SeedBackup.keysFileNameFor(listOf("Bitcoin", "Solana", "Tron")))
+        val chosen = listOf(
+            SeedBackup.KeyLine("Bitcoin (BTC)", "bc1qaaa", "WIF", "KyZpNDKnfs94vbrwhJneDi77V6jF64PWPF8x5cdJb8ifgg2DUc9d"),
+            SeedBackup.KeyLine("Tron (TRX)", "Taaa", "Hex", "0".repeat(63) + "2")
+        )
+        val text = SeedBackup.keysFileText("Wallet 1", chosen)
+        val back = SeedBackup.decryptAny(SeedBackup.encryptText(text, "a perfectly fine passphrase"), "a perfectly fine passphrase") as SeedBackup.Opened.Keys
+        assertEquals(listOf("Bitcoin (BTC)", "Tron (TRX)"), SeedBackup.parseKeysFile(back.text).map { it.label })
+        // importing that subset gives a wallet with exactly those two networks
+        assertEquals(setOf(KeySlot.BTC, KeySlot.TRX), SeedBackup.keysBySlot(back.text).keys.keys)
+    }
 }

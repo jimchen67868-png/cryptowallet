@@ -37,6 +37,10 @@ object SeedBackup {
         return if (slug.isEmpty()) "cryptowallet-key.enc" else "cryptowallet-key-$slug.enc"
     }
 
+    /** A file name for a chosen set of accounts: one account names it after its network, several say how many. */
+    fun keysFileNameFor(labels: List<String>): String =
+        if (labels.size == 1) keyFileName(labels[0]) else "cryptowallet-keys-${labels.size}.enc"
+
     fun openByHand(fileName: String) = "openssl enc -d -aes-256-cbc -pbkdf2 -iter $ITERATIONS -md sha256 -in $fileName"
 
     /** One account's key for the text file. */

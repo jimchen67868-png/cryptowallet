@@ -244,16 +244,17 @@ class WalletViewModel(
     private var preparedFileName = com.example.wallet.crypto.SeedBackup.FILE_NAME
 
     /**
-     * Saves ONE account's private key (a row already on screen, so the fingerprint was given) as its own encrypted file. Encrypted before the picker
-     * opens, like the other backup files, because the app locks itself while the picker is open.
+     * Saves the private keys of the chosen accounts (rows already on screen, so the fingerprint was given) as ONE encrypted file. Encrypted before the
+     * picker opens, like the other backup files, because the app locks itself while the picker is open.
      */
-    fun prepareSingleKeyFile(row: KeyRow, passphrase: String, confirm: String, onReady: (String) -> Unit) {
+    fun prepareKeyRowsFile(rows: List<KeyRow>, passphrase: String, confirm: String, onReady: (String) -> Unit) {
+        if (rows.isEmpty()) { message = "Choose at least one account."; return }
         com.example.wallet.crypto.SeedBackup.passphraseProblem(passphrase, confirm)?.let { message = it; return }
         val text = com.example.wallet.crypto.SeedBackup.keysFileText(
             activeWallet?.name ?: "Wallet",
-            listOf(com.example.wallet.crypto.SeedBackup.KeyLine("${row.chain.label} (${row.chain.symbol})", row.address, row.format, row.key))
+            rows.map { com.example.wallet.crypto.SeedBackup.KeyLine("${it.chain.label} (${it.chain.symbol})", it.address, it.format, it.key) }
         )
-        val name = com.example.wallet.crypto.SeedBackup.keyFileName(row.chain.label)
+        val name = com.example.wallet.crypto.SeedBackup.keysFileNameFor(rows.map { it.chain.label })
         viewModelScope.launch(guard) {
             val bytes = runCatching { withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.wallet.crypto.SeedBackup.encryptText(text, passphrase) } }
                 .getOrElse { message = "Could not encrypt the file: ${it.message}"; return@launch }
@@ -264,6 +265,8 @@ class WalletViewModel(
             onReady(name)
         }
     }
+
+    fun prepareSingleKeyFile(row: KeyRow, passphrase: String, confirm: String, onReady: (String) -> Unit) = prepareKeyRowsFile(listOf(row), passphrase, confirm, onReady)
 
     /** The wallet of imported keys that a key is being added to (null while a new wallet is made from the key). */
     var addKeyTarget by mutableStateOf<String?>(null)

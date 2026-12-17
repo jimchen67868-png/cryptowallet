@@ -271,8 +271,9 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
         )
     }
     vm.shownKeys?.let { rows ->
-        var saving by remember { mutableStateOf<WalletViewModel.KeyRow?>(null) }
-        saving?.let { r -> SingleKeySaveDialog(vm, activity, r) { saving = null } }
+        var saving by remember { mutableStateOf<List<WalletViewModel.KeyRow>?>(null) }
+        val selected = remember { androidx.compose.runtime.mutableStateListOf<com.example.wallet.chain.Chain>() }
+        saving?.let { rs -> KeysSaveDialog(vm, activity, rs) { saving = null } }
         AlertDialog(
             onDismissRequest = { vm.hideKeys() },
             properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
@@ -285,6 +286,10 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
                             "They hide themselves when you leave the app.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Row {
+                        TextButton(onClick = { selected.clear(); selected.addAll(rows.map { it.chain }) }) { Text("Select all") }
+                        TextButton(onClick = { selected.clear() }) { Text("Clear") }
+                    }
                     rows.forEach { r ->
                         androidx.compose.runtime.key(r.chain) {
                             var visible by remember { mutableStateOf(false) }
@@ -296,16 +301,25 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
                                     if (visible) r.key else "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
                                     style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                                 )
-                                Row {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = r.chain in selected,
+                                        onCheckedChange = { if (it) selected.add(r.chain) else selected.remove(r.chain) }
+                                    )
                                     TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") }
-                                    TextButton(onClick = { saving = r }) { Text("Save as file") }
+                                    TextButton(onClick = { saving = listOf(r) }) { Text("Save as file") }
                                 }
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.hideKeys() }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { vm.hideKeys() }) { Text("Close") } },
+            dismissButton = {
+                TextButton(enabled = selected.isNotEmpty(), onClick = { saving = rows.filter { it.chain in selected } }) {
+                    Text("Save selected as one file (${selected.size})")
+                }
+            }
         )
     }
     vm.shownPhrase?.let { words ->
@@ -1441,22 +1455,23 @@ private fun ImportKeyScreen(vm: WalletViewModel, activity: FragmentActivity) {
     }
 }
 
-/** Passphrase for a file holding ONE account's private key; then the file picker opens (its result is handled by MainActivity). */
+/** Passphrase for a file holding the private keys of the chosen accounts; then the file picker opens (its result is handled by MainActivity). */
 @Composable
-private fun SingleKeySaveDialog(vm: WalletViewModel, activity: FragmentActivity, row: WalletViewModel.KeyRow, onDone: () -> Unit) {
+private fun KeysSaveDialog(vm: WalletViewModel, activity: FragmentActivity, rows: List<WalletViewModel.KeyRow>, onDone: () -> Unit) {
     var pass by remember { mutableStateOf("") }
     var pass2 by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDone,
         properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
-        title = { Text("Save ${row.chain.label} key as file") },
+        title = { Text(if (rows.size == 1) "Save ${rows[0].chain.label} key as file" else "Save ${rows.size} keys as one file") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(rows.joinToString(", ") { it.chain.label }, style = MaterialTheme.typography.bodySmall)
                 Text(
-                    "The file holds only the private key of this one account, encrypted (AES-256) with a passphrase you choose now. Anyone who has the file and guesses " +
-                        "the passphrase can take that account's funds: use a long passphrase you do not reuse, keep it apart from the file, and keep the file somewhere only you can reach. " +
-                        "The passphrase is not stored.",
+                    "The file holds only the private key" + (if (rows.size == 1) " of this account" else "s of these accounts") +
+                        ", encrypted (AES-256) with a passphrase you choose now. Anyone who has the file and guesses the passphrase can take those accounts' funds: " +
+                        "use a long passphrase you do not reuse, keep it apart from the file, and keep the file somewhere only you can reach. The passphrase is not stored.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(
@@ -1478,7 +1493,7 @@ private fun SingleKeySaveDialog(vm: WalletViewModel, activity: FragmentActivity,
                 if (problem == null) {
                     val p = pass; val p2 = pass2
                     onDone()
-                    vm.prepareSingleKeyFile(row, p, p2) { name -> (activity as? com.example.wallet.MainActivity)?.pickBackupLocation(name) }
+                    vm.prepareKeyRowsFile(rows, p, p2) { name -> (activity as? com.example.wallet.MainActivity)?.pickBackupLocation(name) }
                 }
             }) { Text("Choose where to save") }
         },
