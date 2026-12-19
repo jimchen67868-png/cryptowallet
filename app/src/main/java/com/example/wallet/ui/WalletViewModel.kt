@@ -21,6 +21,8 @@ import com.example.wallet.chain.TestnetRoutes
 import com.example.wallet.chain.ChainProvider
 import com.example.wallet.chain.BridgeQuote
 import com.example.wallet.chain.StakeQuote
+import com.example.wallet.chain.UnstakeQuote
+import com.example.wallet.chain.WithdrawalInfo
 import com.example.wallet.chain.SwapAsset
 import com.example.wallet.chain.SwapGuard
 import com.example.wallet.chain.SwapQuote
@@ -234,7 +236,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) pendingStake = null
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -672,6 +674,9 @@ class WalletViewModel(
         pendingSwap = null
         pendingBridge = null
         pendingStake = null
+        pendingUnstake = null
+        pendingClaim = null
+        withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
         bridgeShortfall = null
@@ -716,6 +721,9 @@ class WalletViewModel(
         settings.network = target
         pendingSend = null
         pendingStake = null
+        pendingUnstake = null
+        pendingClaim = null
+        withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
         pendingCombo = null
@@ -1232,6 +1240,7 @@ class WalletViewModel(
         viewModelScope.launch(guard) {
             stakedBalance = runCatching { prov.stakedBalance(addr) }.getOrNull()
             stakeEthBalance = runCatching { prov.stakeEthBalance(addr) }.getOrNull()
+            withdrawals = runCatching { prov.withdrawals(addr) }.getOrElse { withdrawals }
         }
     }
 
@@ -1252,6 +1261,97 @@ class WalletViewModel(
     }
 
     fun cancelStake() { pendingStake = null }
+
+    // ---- unstaking (Lido withdrawal queue) ----
+
+    var withdrawals by mutableStateOf<List<WithdrawalInfo>>(emptyList())
+        private set
+    var pendingUnstake by mutableStateOf<UnstakeQuote?>(null)
+        private set
+    var pendingClaim by mutableStateOf<WithdrawalInfo?>(null)
+        private set
+
+    fun requestUnstakeQuote(chain: Chain, amountText: String) {
+        val provider = netProvider(chain)
+        if (!provider.supportsStaking) { message = "Unstaking is not available on this network"; return }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val amount = com.example.wallet.data.AmountParser.parse(amountText)
+        if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
+        limitError(chain, null, amount)?.let { message = it; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.quoteUnstake(acc.address, amount) }
+                .onSuccess { pendingUnstake = it }
+                .onFailure { message = it.message ?: "Could not get an unstaking quote" }
+            sending = false
+        }
+    }
+
+    fun cancelUnstake() { pendingUnstake = null }
+
+    fun dryRunUnstake() {
+        val q = pendingUnstake ?: return
+        val addr = accounts.firstOrNull { it.chain == q.chain }?.address ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            dryRunReport = runCatching { netProvider(q.chain).dryRunUnstake(addr, q) }
+                .getOrElse { "DRY RUN FAILED. Nothing was sent.\n\n${it.message ?: it.javaClass.simpleName}" }
+            sending = false
+        }
+    }
+
+    fun confirmUnstake(activity: FragmentActivity) {
+        val q = pendingUnstake ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
+        pendingUnstake = null
+        val provider = netProvider(q.chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm unstaking")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            limitError(q.chain, null, q.amount)?.let { message = it; s.fill(0); return@launch }
+            sending = true
+            val r = runCatching { provider.executeUnstake(s, q) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                val approval = it.approvalTxIds.firstOrNull()?.let { a -> "Approval: $a\n" }.orEmpty()
+                message = "Withdrawal requested on ${q.networkName}.\n${approval}Request: ${it.swapTxId}\n${q.explorerTxUrl}${it.swapTxId}\n" +
+                    "Lido finalizes requests in batches, which can take days. When yours is ready, a Claim button appears on the staking screen."
+                loadStaked(q.chain)
+            }.onFailure { message = "Unstaking failed: ${it.message}" }
+        }
+    }
+
+    fun requestClaim(w: WithdrawalInfo) { pendingClaim = w }
+    fun cancelClaim() { pendingClaim = null }
+
+    fun confirmClaim(activity: FragmentActivity, chain: Chain) {
+        val w = pendingClaim ?: return
+        pendingClaim = null
+        val provider = netProvider(chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm claiming your ETH")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.claimWithdrawal(s, w.id) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                val q = provider.stakeExplorerUrl(it).orEmpty()
+                message = "Claim submitted. Tx: $it\n$q\nThe ETH arrives at your address once the transaction is confirmed."
+                loadStaked(chain)
+                refreshBalances()
+            }.onFailure { message = "Claim failed: ${it.message}" }
+        }
+    }
 
     /** Re-checks the pending stake and shows what would be sent, without signing or sending anything. */
     fun dryRunStake() {

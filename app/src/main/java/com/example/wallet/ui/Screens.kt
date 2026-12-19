@@ -1144,6 +1144,79 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text("Unstake: get ETH back", style = MaterialTheme.typography.titleMedium)
+        Text("Your stETH goes into Lido's withdrawal queue. Once Lido finalizes the request (it can take days, longer when the queue is busy) you claim the ETH here, one for one. No rewards are earned while you wait. Each step costs a network fee.")
+        var unstakeAmount by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = unstakeAmount, onValueChange = { unstakeAmount = it },
+            label = { Text("Amount (stETH)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = { vm.requestUnstakeQuote(chain, unstakeAmount) },
+            enabled = !vm.sending && unstakeAmount.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Review unstake") }
+
+        vm.pendingUnstake?.let { q ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (mainnet) "Confirm MAINNET unstaking" else "Confirm TESTNET unstaking (${q.networkName})", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Give up ${q.amount.stripTrailingZeros().toPlainString()} ${com.example.wallet.chain.Lido.SYMBOL} and ask Lido for the same amount of ETH.\n\n" +
+                            "Queue: ${q.queue}\n(Lido withdrawal queue, pinned in this wallet)\n\n" +
+                            (if (q.steps == 2) "Step 1: approve exactly this amount of stETH to the queue.\nStep 2: request the withdrawal. The wallet waits for step 1 to be confirmed first.\n\n" else "One transaction: request the withdrawal (the queue is already approved).\n\n") +
+                            "The ETH is claimed later, to your own address ${q.user}, after Lido finalizes the request.\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH${if (q.steps == 2) " for step 1; step 2 costs a similar amount" else ""}.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmUnstake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Unstake") }
+                        OutlinedButton(onClick = vm::dryRunUnstake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelUnstake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+
+        Text("Your withdrawals", style = MaterialTheme.typography.titleSmall)
+        if (vm.withdrawals.isEmpty()) {
+            Text("None open.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            vm.withdrawals.forEach { w ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${java.math.BigDecimal(w.amountWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ETH · request #${w.id} · " +
+                            if (w.finalized) "ready to claim" else "waiting for Lido",
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
+                    )
+                    if (w.finalized) Button(onClick = { vm.requestClaim(w) }, enabled = !vm.sending) { Text("Claim") }
+                }
+            }
+        }
+        OutlinedButton(onClick = { vm.loadStaked(chain) }) { Text("Refresh") }
+
+        vm.pendingClaim?.let { w ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm claim", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Claim ${java.math.BigDecimal(w.amountWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ETH from withdrawal request #${w.id}.\n\n" +
+                            "To: ${if (mainnet) com.example.wallet.chain.Lido.QUEUE else com.example.wallet.chain.Lido.HOODI_QUEUE}\n(Lido withdrawal queue, pinned in this wallet)\n\n" +
+                            "Call: claimWithdrawal(${w.id}), sends no ETH. The queue pays the ETH to the address that sends the transaction (yours); the wallet first checks that the request is yours, finalized and unclaimed.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmClaim(activity, chain) }, enabled = !vm.sending) { Text("Claim") }
+                        TextButton(onClick = vm::cancelClaim) { Text("Cancel") }
+                    }
+                }
+            }
+        }
         TextButton(onClick = { vm.cancelStake(); vm.back() }) { Text("Back") }
     }
 

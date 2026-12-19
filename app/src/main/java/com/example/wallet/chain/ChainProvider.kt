@@ -155,6 +155,24 @@ interface ChainProvider {
     suspend fun stakeHistory(userAddress: String): List<TxRecord> =
         throw UnsupportedOperationException("No staking history for ${chain.label}")
 
+    /** Asks Lido to turn [amount] of stETH back into ETH: approves the queue (exactly this amount), then files a withdrawal request. */
+    suspend fun quoteUnstake(userAddress: String, amount: BigDecimal): UnstakeQuote =
+        throw UnsupportedOperationException("Unstaking is not available for ${chain.label}")
+
+    suspend fun dryRunUnstake(userAddress: String, quote: UnstakeQuote): String =
+        "A dry run is not available for unstaking on ${chain.label}."
+
+    /** Returns the approval transaction (if one was needed) and the request transaction. */
+    suspend fun executeUnstake(seed: ByteArray, quote: UnstakeQuote): SwapResult =
+        throw UnsupportedOperationException("Unstaking is not available for ${chain.label}")
+
+    /** The user's open Lido withdrawal requests (waiting or ready to claim). */
+    suspend fun withdrawals(userAddress: String): List<WithdrawalInfo> = emptyList()
+
+    /** Claims one finalized withdrawal: the queue pays the ETH to the sender. Returns the transaction hash. */
+    suspend fun claimWithdrawal(seed: ByteArray, requestId: java.math.BigInteger): String =
+        throw UnsupportedOperationException("Unstaking is not available for ${chain.label}")
+
     fun stakeExplorerUrl(txId: String): String? = null
 
     fun stakeAddressUrl(address: String): String? = null

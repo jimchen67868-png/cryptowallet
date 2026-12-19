@@ -638,6 +638,166 @@ class EthereumProvider(
 
     override fun stakeAddressUrl(address: String): String? = if (supportsStaking) lido.explorerTx.removeSuffix("tx/") + "address/" + address else null
 
+    // ---- Lido unstaking: withdrawal queue (approve exactly the amount, request, wait for Lido to finalize, claim) ----
+
+    private fun stakeSend(creds: org.web3j.crypto.Credentials, gasPrice: BigInteger, gas: BigInteger, to: String, data: String): String {
+        val res = RawTransactionManager(stakeWeb3, creds, lido.chainId).sendTransaction(gasPrice, gas, to, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        return res.transactionHash
+    }
+
+    private fun stakeWaitForReceipt(hash: String) {
+        repeat(80) {
+            val r = stakeWeb3.ethGetTransactionReceipt(hash).send().transactionReceipt
+            if (r.isPresent) {
+                check(r.get().isStatusOK) { "The transaction $hash failed on the network" }
+                return
+            }
+            Thread.sleep(3000)
+        }
+        throw IllegalStateException("The transaction $hash is still pending after four minutes. Check it in the block explorer, then try again.")
+    }
+
+    private fun stethBalanceWei(owner: String): BigInteger = Lido.decodeUint(stakeCall(lido.steth, Lido.encodeBalanceOf(owner)))
+
+    private fun queueAllowance(owner: String): BigInteger = Lido.decodeUint(stakeCall(lido.steth, Lido.encodeAllowance(owner, lido.queue)))
+
+    /** The pinned queue must answer a plain read before anything is sent to it. */
+    private fun checkQueueAnswers() {
+        check(supportsStaking && lido.queue.isNotEmpty()) { "Unstaking with Lido is not available on ${chain.label}" }
+        Lido.decodeUint(stakeCall(lido.queue, Lido.LAST_REQUEST_ID_CALL))
+    }
+
+    override suspend fun quoteUnstake(userAddress: String, amount: BigDecimal): UnstakeQuote = withContext(Dispatchers.IO) {
+        check(supportsStaking) { "Unstaking with Lido is not available on ${chain.label}" }
+        val raw = rawAmount(amount, 18)
+        check(raw >= Lido.MIN_WITHDRAWAL && raw <= Lido.MAX_WITHDRAWAL) { "One Lido withdrawal request must be between 100 wei and 1000 ETH" }
+        checkQueueAnswers()
+        val stBal = stethBalanceWei(userAddress)
+        val ethBal = stakeBalanceWei(userAddress)
+        val needsApproval = queueAllowance(userAddress) < raw
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        val approveData = Lido.encodeApprove(lido.queue, raw)
+        Lido.verifyApprove(lido.steth, BigInteger.ZERO, approveData, raw, lido.steth, lido.queue)?.let { throw IllegalStateException(it) }
+        Lido.verifyRequest(lido.queue, BigInteger.ZERO, Lido.encodeRequest(raw, userAddress), raw, userAddress, lido.queue)?.let { throw IllegalStateException(it) }
+        var shortfall: String? = null
+        var fee: BigInteger? = null
+        if (stBal < raw) {
+            shortfall = "Not enough stETH on ${lido.label}: you have ${ethText(stBal)}, this needs ${ethText(raw)}. Nothing can be sent yet."
+        } else if (ethBal.signum() == 0) {
+            shortfall = "No ETH on ${lido.label} to pay the network fee. Nothing can be sent yet."
+        } else {
+            // the approval can be estimated now; the request itself only after the approval is mined, so with an approval only its fee is known
+            val data = if (needsApproval) approveData else Lido.encodeRequest(raw, userAddress)
+            val to = if (needsApproval) lido.steth else lido.queue
+            fee = stakeGas(userAddress, to, BigInteger.ZERO, data).multiply(gasPrice)
+            if (ethBal < fee) shortfall = "Not enough ETH for the network fee: about ${ethText(fee)} ETH needed. Nothing can be sent yet."
+        }
+        UnstakeQuote(
+            chain = chain, user = userAddress, steth = lido.steth, queue = lido.queue, amount = amount, amountWei = raw,
+            steps = if (needsApproval) 2 else 1, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, shortfall = shortfall,
+            networkName = lido.label, explorerTxUrl = lido.explorerTx
+        )
+    }
+
+    private fun checkUnstakeQuote(user: String, q: UnstakeQuote) {
+        check(supportsStaking && q.chain == chain) { "The quote is not for this network." }
+        check(q.user.equals(user, ignoreCase = true)) { "The quote was made for a different address. Please request a new quote." }
+        check(q.steth.equals(lido.steth, ignoreCase = true) && q.queue.equals(lido.queue, ignoreCase = true)) { "The quote names contracts this wallet has not pinned for ${lido.label}." }
+    }
+
+    override suspend fun dryRunUnstake(userAddress: String, quote: UnstakeQuote): String = withContext(Dispatchers.IO) {
+        checkUnstakeQuote(userAddress, quote)
+        val raw = quote.amountWei
+        checkQueueAnswers()
+        val approveData = Lido.encodeApprove(lido.queue, raw)
+        val requestData = Lido.encodeRequest(raw, userAddress)
+        Lido.verifyApprove(lido.steth, BigInteger.ZERO, approveData, raw, lido.steth, lido.queue)?.let { throw IllegalStateException(it) }
+        Lido.verifyRequest(lido.queue, BigInteger.ZERO, requestData, raw, userAddress, lido.queue)?.let { throw IllegalStateException(it) }
+        val stBal = stethBalanceWei(userAddress)
+        val ethBal = stakeBalanceWei(userAddress)
+        val allowance = queueAllowance(userAddress)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        val sb = StringBuilder("DRY RUN (nothing was signed or sent)\n\n")
+        sb.append("Route: Lido withdrawal, ${lido.label} (chain id ${lido.chainId})\n")
+        sb.append("Gives up: ${ethText(raw)} ${Lido.SYMBOL} from your address $userAddress (balance ${ethText(stBal)}${if (stBal >= raw) "" else ", NOT enough"})\n")
+        sb.append("Gets back: ETH at the same amount, claimed to your own address after Lido finalizes the request (days, not minutes); no rewards are earned while waiting\n")
+        sb.append("Queue: ${lido.queue} (Lido WithdrawalQueueERC721, pinned; it answers read calls)\n")
+        if (allowance < raw) {
+            sb.append("Step 1: approve exactly ${ethText(raw)} ${Lido.SYMBOL} to the queue (${lido.steth}), call data compared with what this wallet builds\n")
+        } else {
+            sb.append("Step 1: not needed, the queue is already approved for at least this amount\n")
+        }
+        sb.append("Step 2: requestWithdrawals([${ethText(raw)}], your address), no ETH sent, the withdrawal NFT is minted to you\n")
+        if (stBal >= raw && ethBal.signum() > 0) {
+            if (allowance < raw) {
+                val g = stakeGas(userAddress, lido.steth, BigInteger.ZERO, approveData)
+                sb.append("Fee, step 1: about ${ethText(g.multiply(gasPrice))} ETH (gas $g). Step 2 can only be estimated after step 1 is mined.\n")
+            } else {
+                val g = stakeGas(userAddress, lido.queue, BigInteger.ZERO, requestData)
+                sb.append("Fee, step 2: about ${ethText(g.multiply(gasPrice))} ETH (gas $g)\n")
+                sb.append("Simulation (eth_estimateGas): would succeed\n")
+            }
+        } else {
+            sb.append("Simulation: skipped, because your stETH or ETH balance is too low for the network to estimate the calls.\n")
+        }
+        sb.append("Your ETH balance on ${lido.label}: ${ethText(ethBal)}")
+        sb.toString()
+    }
+
+    override suspend fun executeUnstake(seed: ByteArray, quote: UnstakeQuote): SwapResult = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        checkUnstakeQuote(user, quote)
+        val raw = quote.amountWei
+        checkQueueAnswers()
+        check(stethBalanceWei(user) >= raw) { "Not enough ${Lido.SYMBOL}: you have ${ethText(stethBalanceWei(user))}." }
+        val approveData = Lido.encodeApprove(lido.queue, raw)
+        val requestData = Lido.encodeRequest(raw, user)
+        Lido.verifyApprove(lido.steth, BigInteger.ZERO, approveData, raw, lido.steth, lido.queue)?.let { throw IllegalStateException(it) }
+        Lido.verifyRequest(lido.queue, BigInteger.ZERO, requestData, raw, user, lido.queue)?.let { throw IllegalStateException(it) }
+        val approvals = ArrayList<String>()
+        if (queueAllowance(user) < raw) {
+            val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+            val gas = stakeGas(user, lido.steth, BigInteger.ZERO, approveData)
+            check(stakeBalanceWei(user) >= gas.multiply(gasPrice)) { "Not enough ETH for the network fee." }
+            val h = stakeSend(creds, gasPrice, gas, lido.steth, approveData)
+            approvals.add(h)
+            stakeWaitForReceipt(h)
+        }
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        val gas = stakeGas(user, lido.queue, BigInteger.ZERO, requestData) // fails here, with Lido's reason, if the queue would refuse (for example paused)
+        check(stakeBalanceWei(user) >= gas.multiply(gasPrice)) { "Not enough ETH for the network fee. The approval was already sent; it is for exactly this amount." }
+        SwapResult(approvals, stakeSend(creds, gasPrice, gas, lido.queue, requestData))
+    }
+
+    override suspend fun withdrawals(userAddress: String): List<WithdrawalInfo> = withContext(Dispatchers.IO) {
+        if (!supportsStaking || lido.queue.isEmpty()) return@withContext emptyList()
+        val ids = Lido.decodeUintArray(stakeCall(lido.queue, Lido.encodeGetRequests(userAddress))).takeLast(20)
+        if (ids.isEmpty()) return@withContext emptyList()
+        val statuses = Lido.decodeStatuses(stakeCall(lido.queue, Lido.encodeGetStatus(ids)))
+        check(statuses.size == ids.size) { "Unexpected answer from the withdrawal queue" }
+        ids.indices.map { i -> WithdrawalInfo(ids[i], statuses[i].amountOfStETH, statuses[i].timestampSec, statuses[i].finalized, statuses[i].claimed) }
+            .filter { !it.claimed }
+    }
+
+    override suspend fun claimWithdrawal(seed: ByteArray, requestId: BigInteger): String = withContext(Dispatchers.IO) {
+        check(supportsStaking && lido.queue.isNotEmpty()) { "Unstaking with Lido is not available on ${chain.label}" }
+        val creds = credentials(seed)
+        val user = creds.address
+        val st = Lido.decodeStatuses(stakeCall(lido.queue, Lido.encodeGetStatus(listOf(requestId)))).singleOrNull()
+            ?: throw IllegalStateException("The queue does not know this request")
+        check(st.owner.equals(user, ignoreCase = true)) { "This withdrawal request does not belong to your address." }
+        check(st.finalized) { "Lido has not finalized this request yet. Try again later." }
+        check(!st.claimed) { "This request was already claimed." }
+        val data = Lido.encodeClaim(requestId)
+        Lido.verifyClaim(lido.queue, BigInteger.ZERO, data, requestId, lido.queue)?.let { throw IllegalStateException(it) }
+        val gas = stakeGas(user, lido.queue, BigInteger.ZERO, data)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        check(stakeBalanceWei(user) >= gas.multiply(gasPrice)) { "Not enough ETH for the network fee (about ${ethText(gas.multiply(gasPrice))} ETH)." }
+        stakeSend(creds, gasPrice, gas, lido.queue, data)
+    }
+
     override suspend fun stakedBalance(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
         if (!supportsStaking) return@withContext null
         BigDecimal(Lido.decodeUint(stakeCall(lido.steth, Lido.encodeBalanceOf(userAddress)))).movePointLeft(18)
