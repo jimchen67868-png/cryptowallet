@@ -17,7 +17,7 @@ fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("
 
 android {
     namespace = "com.example.wallet"
-    compileSdk = 34
+    compileSdk = 36 // only what the code compiles against; targetSdk stays 34, so runtime behaviour does not change
 
     defaultConfig {
         applicationId = "com.example.wallet"

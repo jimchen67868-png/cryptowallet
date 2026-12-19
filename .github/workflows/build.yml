@@ -17,10 +17,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Installs Gradle 8.7 directly, so no gradlew/wrapper jar is needed
+      # Installs Gradle 8.11.1 directly (AGP 8.10 needs 8.11.1 or newer), so no gradlew/wrapper jar is needed
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: 8.11.1
 
       - name: Unit tests (key derivation, signing, transaction encoding)
         run: gradle testDebugUnitTest --stacktrace
