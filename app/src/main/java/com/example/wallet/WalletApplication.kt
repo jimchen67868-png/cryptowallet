@@ -35,6 +35,7 @@ class WalletApplication : Application() {
         com.example.wallet.data.CrashReporter.install(this)
         com.example.wallet.data.UiCrashGuard.install()
         container = AppContainer(this)
+        com.example.wallet.walletconnect.WalletConnect.init(this)
     }
 }
 

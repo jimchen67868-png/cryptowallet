@@ -99,6 +99,8 @@ sealed interface Screen {
     data class Bridge(val chain: Chain, val from: TokenBalance? = null) : Screen
     data class Stake(val chain: Chain) : Screen
     object NetworkSettings : Screen
+    /** WalletConnect (connect only). */
+    object Connect : Screen
     object MainnetWarning : Screen
 }
 
@@ -218,7 +220,7 @@ class WalletViewModel(
     private var seed: ByteArray? = null
 
     val canGoBack: Boolean
-        get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge || screen is Screen.Stake ||
+        get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge || screen is Screen.Stake || screen == Screen.Connect ||
             screen == Screen.NetworkSettings || screen == Screen.MainnetWarning ||
             screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import || screen == Screen.ImportKey
 
@@ -238,7 +240,7 @@ class WalletViewModel(
     fun back() {
         if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null }
         screen = when (screen) {
-            is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake -> Screen.Home
+            is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
             Screen.NetworkSettings -> Screen.Home
             Screen.MainnetWarning -> Screen.NetworkSettings
@@ -1219,6 +1221,17 @@ class WalletViewModel(
             }.onFailure { message = "Bridge failed: ${it.message}" }
         }
     }
+
+    // ---- WalletConnect (connect only) ----
+
+    /** The EVM networks of the active network set with this wallet's address on each: what a connected app gets to see. Public data only. */
+    fun wcAccounts(): List<Pair<Long, String>> = providers.mapNotNull { p ->
+        val id = p.evmChainId ?: return@mapNotNull null
+        val addr = accounts.firstOrNull { it.chain == p.chain }?.address ?: return@mapNotNull null
+        id to addr
+    }
+
+    fun wcNetworkNames(): String = providers.filter { it.evmChainId != null }.joinToString(", ") { it.chain.label }
 
     // ---- staking (Ethereum mainnet, Lido) ----
 

@@ -43,6 +43,8 @@ jobs:
           ZEROX_PROXY_TOKEN: ${{ secrets.ZEROX_PROXY_TOKEN }}
           SWAPKIT_PROXY_URL: ${{ vars.SWAPKIT_PROXY_URL }}
           SWAPKIT_PROXY_TOKEN: ${{ secrets.SWAPKIT_PROXY_TOKEN }}
+          # Public identifier (a Variable, not a Secret); empty = WalletConnect stays off.
+          WALLETCONNECT_PROJECT_ID: ${{ vars.WALLETCONNECT_PROJECT_ID }}
           NODEREAL_PROXY_URL: ${{ vars.NODEREAL_PROXY_URL }}
           NODEREAL_PROXY_TOKEN: ${{ secrets.NODEREAL_PROXY_TOKEN }}
 

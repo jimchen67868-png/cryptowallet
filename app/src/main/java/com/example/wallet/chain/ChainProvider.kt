@@ -142,6 +142,9 @@ interface ChainProvider {
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 
+    /** The EVM chain id (1, 8453, ...) if this is an EVM network, else null. Used to tell WalletConnect apps which networks this wallet offers. */
+    val evmChainId: Long? get() = null
+
     /** True if this network can stake its native coin from the wallet (Ethereum mainnet, through Lido; see [Lido]). */
     val supportsStaking: Boolean get() = false
 

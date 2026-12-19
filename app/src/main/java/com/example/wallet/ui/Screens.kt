@@ -99,6 +99,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 is Screen.Bridge -> BridgeScreen(vm, activity, s.chain, s.from)
                 is Screen.Stake -> StakeScreen(vm, activity, s.chain)
                 Screen.NetworkSettings -> NetworkScreen(vm)
+                Screen.Connect -> ConnectScreen(vm)
                 Screen.MainnetWarning -> MainnetWarningScreen(vm)
             }
             ArrivalSwapDialog(vm, activity)
@@ -448,6 +449,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         } else {
             TextButton(onClick = { vm.goTo(Screen.NetworkSettings) }) { Text("Network: testnet (change)") }
         }
+        TextButton(onClick = { vm.goTo(Screen.Connect) }) { Text("WalletConnect (connect only)") }
         val hoodiOnly = vm.isTestnet && vm.hoodiView
         if (vm.isTestnet) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -571,6 +573,76 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             onAdd = { vm.addToken(c, it); addTokenFor = null },
             onDismiss = { addTokenFor = null }
         )
+    }
+}
+
+@Composable
+private fun ConnectScreen(vm: WalletViewModel) {
+    val wc = com.example.wallet.walletconnect.WalletConnect
+    var link by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(Unit) { if (wc.available) wc.refreshSessions() }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("WalletConnect", style = MaterialTheme.typography.headlineSmall)
+        Text("Connect only. An app can see this wallet's addresses on ${vm.wcNetworkNames()} and stay connected, but every request to sign or send is refused. Nothing is signed for apps in this version.")
+        if (!wc.available) {
+            Text(wc.status, color = MaterialTheme.colorScheme.error)
+            Text("To turn it on: create a project at Reown's dashboard, copy its Project ID, add it as the GitHub Variable WALLETCONNECT_PROJECT_ID (Variables tab, not Secrets) and rebuild.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = link, onValueChange = { link = it },
+                    label = { Text("Pairing link (wc:…)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = { clipboard.getText()?.text?.let { link = it } }) { Text("Paste") }
+            }
+            Button(onClick = { wc.pair(link); link = "" }, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+        }
+
+        wc.proposal?.let { p ->
+            Card(Modifier.fillMaxWidth(), colors = if (p.warning) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Connection request", style = MaterialTheme.typography.titleMedium)
+                    Text("${p.name}\n${p.url}", style = MaterialTheme.typography.bodyMedium)
+                    if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodySmall)
+                    Text(p.verification, style = MaterialTheme.typography.bodySmall)
+                    if (p.requestedChains.isNotEmpty()) Text("Asks for networks: ${p.requestedChains.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                    Text("If you connect, the app sees your public addresses on ${vm.wcNetworkNames()}. It cannot move funds or sign anything: this wallet refuses every request.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { wc.approve(vm.wcAccounts()) }) { Text("Connect") }
+                        OutlinedButton(onClick = wc::reject) { Text("Reject") }
+                    }
+                }
+            }
+        }
+
+        wc.notice?.let { n ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(n, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(n)) }) { Text("Copy") }
+                        TextButton(onClick = wc::clearNotice) { Text("Dismiss") }
+                    }
+                }
+            }
+        }
+
+        Text("Connected apps", style = MaterialTheme.typography.titleSmall)
+        if (wc.sessions.isEmpty()) {
+            Text("None.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            wc.sessions.forEach { s ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${s.name}\n${s.url}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { wc.disconnect(s.topic) }) { Text("Disconnect") }
+                }
+            }
+        }
+        TextButton(onClick = vm::back) { Text("Back") }
     }
 }
 

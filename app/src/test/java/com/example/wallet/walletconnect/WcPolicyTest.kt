@@ -1,0 +1,49 @@
+package com.example.wallet.walletconnect
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WcPolicyTest {
+    @Test fun caipFormats() {
+        assertEquals("eip155:1", WcPolicy.chain(1))
+        assertEquals("eip155:8453", WcPolicy.chain(8453))
+        assertEquals("eip155:137:0xabc", WcPolicy.account(137, "0xabc"))
+    }
+
+    @Test fun noRawSigningMethodsAreAnnounced() {
+        // eth_sign signs arbitrary hashes and eth_signTransaction hands out signed transactions: never announced
+        assertFalse("eth_sign" in WcPolicy.METHODS)
+        assertFalse("eth_signTransaction" in WcPolicy.METHODS)
+        assertFalse("eth_sendRawTransaction" in WcPolicy.METHODS)
+    }
+
+    @Test fun refusalIsEip1193UserRejected() {
+        assertEquals(4001, WcPolicy.REJECT_CODE)
+        assertTrue(WcPolicy.REJECT_MESSAGE.contains("connect-only"))
+    }
+
+    @Test fun noticeNamesTheMethodAndApp() {
+        val n = WcPolicy.refusedNotice("eth_sendTransaction", "Some dApp")
+        assertTrue(n.contains("eth_sendTransaction") && n.contains("Some dApp"))
+        assertTrue(WcPolicy.refusedNotice("personal_sign", null).contains("an app"))
+        assertTrue(WcPolicy.refusedNotice("personal_sign", "  ").contains("an app"))
+    }
+
+    @Test fun verificationWordsAndWarning() {
+        assertTrue(WcPolicy.verificationText("VALID").startsWith("Verified"))
+        assertTrue(WcPolicy.verificationText("INVALID").startsWith("WARNING"))
+        assertTrue(WcPolicy.verificationText("UNKNOWN").startsWith("Not verified"))
+        assertTrue(WcPolicy.isWarning("invalid"))
+        assertFalse(WcPolicy.isWarning("VALID"))
+        assertFalse(WcPolicy.isWarning("UNKNOWN"))
+    }
+
+    @Test fun pairingLinks() {
+        assertTrue(WcPolicy.looksLikePairingLink("wc:abc@2?relay-protocol=irn&symKey=x"))
+        assertTrue(WcPolicy.looksLikePairingLink("  wc:abc@2  "))
+        assertFalse(WcPolicy.looksLikePairingLink("https://example.com"))
+        assertFalse(WcPolicy.looksLikePairingLink(""))
+    }
+}

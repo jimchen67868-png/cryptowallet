@@ -492,3 +492,7 @@ curl -s -X POST -H "X-App-Token: $KTOKEN" -H "Content-Type: application/json" "$
 ROUTE=$(jq -r '.routes[0].routeId' swapkit-quote.json)
 curl -s -X POST -H "X-App-Token: $KTOKEN" -H "Content-Type: application/json" "$KPROXY/v3/swap" -d '{"routeId":"'$ROUTE'","sourceAddress":"'$ME'","destinationAddress":"'$ME'","disableBalanceCheck":true,"includeAttestation":true}' | tee swapkit-swap.json | jq .
 ```
+
+## WalletConnect (connect only)
+
+Reown WalletKit (`com.reown:walletkit`, via `com.reown:android-bom`). An app can pair with a `wc:` link (pasted; there is no QR scanner), see the wallet's EVM addresses on the active network set, and stay connected. EVERY signing or sending request is refused (`walletconnect/WcPolicy.kt`); nothing in this build signs for apps. Sign-in (SIWE) requests are ignored. Off unless the build has the GitHub Actions **Variable** `WALLETCONNECT_PROJECT_ID` (a public identifier from Reown Cloud, not a secret). Needs Kotlin 2.x (the SDK is built with 2.2). Not tested live.

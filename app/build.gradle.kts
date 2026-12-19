@@ -34,6 +34,8 @@ android {
         // Optional SwapKit proxy (NEAR-only, native USDC Base/Arbitrum). The SwapKit key is never in the app.
         buildConfigField("String", "SWAPKIT_PROXY_URL", quoted(envOrProperty("SWAPKIT_PROXY_URL")))
         buildConfigField("String", "SWAPKIT_PROXY_TOKEN", quoted(envOrProperty("SWAPKIT_PROXY_TOKEN")))
+        // WalletConnect (Reown) project id: an identifier every WalletConnect wallet ships in its APK, so it is public and not a secret. Empty = feature off.
+        buildConfigField("String", "WALLETCONNECT_PROJECT_ID", quoted(envOrProperty("WALLETCONNECT_PROJECT_ID")))
         buildConfigField("String", "NODEREAL_PROXY_URL", quoted(envOrProperty("NODEREAL_PROXY_URL")))
         buildConfigField("String", "NODEREAL_PROXY_TOKEN", quoted(envOrProperty("NODEREAL_PROXY_TOKEN")))
     }
@@ -70,6 +72,10 @@ android {
 }
 
 dependencies {
+    // WalletConnect wallet SDK (Reown). Built with Kotlin 2.2, hence the toolchain upgrade. Connect only: see walletconnect/WalletConnect.kt.
+    implementation(platform("com.reown:android-bom:1.6.12"))
+    implementation("com.reown:android-core")
+    implementation("com.reown:walletkit")
     implementation(platform("androidx.compose:compose-bom:2024.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

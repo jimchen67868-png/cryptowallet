@@ -517,6 +517,7 @@ class EthereumProvider(
     private val stakeWeb3: Web3j by lazy { if (isTestnet) Web3j.build(HttpService(Lido.HOODI.rpcUrl!!)) else web3 }
 
     override val supportsStaking: Boolean get() = chain == Chain.ETH
+    override val evmChainId: Long? get() = chainId
     override val stakeNetworkName: String? get() = if (chain == Chain.ETH) lido.label else null
 
     private fun ethText(wei: BigInteger): String = BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()
