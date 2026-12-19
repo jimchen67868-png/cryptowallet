@@ -142,6 +142,23 @@ interface ChainProvider {
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 
+    /** True if this network can stake its native coin from the wallet (Ethereum mainnet, through Lido; see [Lido]). */
+    val supportsStaking: Boolean get() = false
+
+    suspend fun quoteStake(userAddress: String, amount: BigDecimal): StakeQuote =
+        throw UnsupportedOperationException("Staking is not available for ${chain.label}")
+
+    /** Re-checks a staking quote and shows what would be sent, signing and sending nothing. Throws if any check fails. */
+    suspend fun dryRunStake(userAddress: String, quote: StakeQuote): String =
+        "A dry run is not available for staking on ${chain.label}."
+
+    /** Stakes exactly what [quote] says. Returns the transaction hash. */
+    suspend fun executeStake(seed: ByteArray, quote: StakeQuote): String =
+        throw UnsupportedOperationException("Staking is not available for ${chain.label}")
+
+    /** The staked token balance (stETH on Ethereum) of this address, or null if this network has none. */
+    suspend fun stakedBalance(userAddress: String): BigDecimal? = null
+
     /** Networks a Stargate (LayerZero) transfer of [from] (null = the native coin) can reach from here. Empty if Stargate has no pool for it. */
     fun stargateDestinations(from: SwapAsset?): List<Chain> = emptyList()
 

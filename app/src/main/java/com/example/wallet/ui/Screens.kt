@@ -98,6 +98,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 is Screen.History -> HistoryScreen(vm, s.chain)
                 is Screen.Swap -> SwapScreen(vm, activity, s.chain, s.from)
                 is Screen.Bridge -> BridgeScreen(vm, activity, s.chain, s.from)
+                is Screen.Stake -> StakeScreen(vm, activity, s.chain)
                 Screen.NetworkSettings -> NetworkScreen(vm)
                 Screen.MainnetWarning -> MainnetWarningScreen(vm)
             }
@@ -480,6 +481,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                     TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain)) }) { Text("Swap") }
                                 } else if (prov.supportsBridge) {
                                     TextButton(onClick = { vm.goTo(Screen.Bridge(acc.chain, null)) }) { Text("Swap") }
+                                }
+                                if (prov.supportsStaking) {
+                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
                                 TextButton(onClick = { vm.openHistory(acc.chain) }) { Text("History") }
                             }
@@ -1022,6 +1026,74 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                 }
             }
         )
+    }
+
+    vm.dryRunReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = vm::closeDryRun,
+            title = { Text("Dry run") },
+            text = { Text(report, modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = vm::closeDryRun) { Text("OK") } },
+            dismissButton = { val cb = LocalClipboardManager.current; TextButton(onClick = { cb.setText(AnnotatedString(report)) }) { Text("Copy") } }
+        )
+    }
+}
+
+@Composable
+private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    var amount by remember { mutableStateOf("") }
+    val eth = vm.accounts.firstOrNull { it.chain == chain }?.balance
+    LaunchedEffect(chain) { vm.loadStaked(chain) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Stake ETH with Lido", style = MaterialTheme.typography.headlineSmall)
+        Text("You send ETH to Lido's contract and get stETH back at your own address. One stETH is worth about one ETH, and your stETH balance grows a little every day.")
+        Text("Before you stake:", style = MaterialTheme.typography.titleSmall)
+        Text("• stETH is not ETH. It can trade slightly below ETH, and a smart-contract bug at Lido could lose funds.")
+        Text("• This wallet does not do Lido withdrawals. To get ETH back, add the stETH token (contract ${com.example.wallet.chain.Lido.STETH}) and swap it, or use Lido's own withdrawal page. Swapping stETH has not been tested in this wallet.")
+        Text("• Capped at about $${AppConfig.MAINNET_TX_LIMIT_USD.toInt()} per transaction, fingerprint required. Try a dry run first.")
+        Text("Your ETH: ${eth?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your stETH: ${vm.stakedBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}")
+        OutlinedTextField(
+            value = amount, onValueChange = { amount = it },
+            label = { Text("Amount (ETH)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth()
+        )
+        val unitPrice = vm.priceOf(chain, null)
+        val typed = com.example.wallet.data.AmountParser.parse(amount)
+        if (unitPrice != null && typed != null && typed.signum() > 0) {
+            Text("≈ ${formatUsd(typed.toDouble() * unitPrice)}", style = MaterialTheme.typography.bodySmall)
+        }
+        if (vm.sending) CircularProgressIndicator()
+        Button(
+            onClick = { vm.requestStakeQuote(chain, amount) },
+            enabled = !vm.sending && amount.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Review") }
+
+        vm.pendingStake?.let { q ->
+            val usd = vm.priceOf(q.chain, null)?.let { " (≈ ${formatUsd(q.amount.toDouble() * it)})" }.orEmpty()
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm MAINNET staking", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Stake ${q.amount.stripTrailingZeros().toPlainString()} ETH$usd with Lido.\n\n" +
+                            "To: ${q.contract}\n(Lido and stETH contract, pinned in this wallet)\n\n" +
+                            "You receive: about ${java.math.BigDecimal(q.expectedOutWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${q.outSymbol}, at your own address ${q.user}\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH\n\n" +
+                            "This cannot be undone. Getting ETH back is not part of this wallet.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmStake(activity) }, enabled = !vm.sending) { Text("Stake") }
+                        OutlinedButton(onClick = vm::dryRunStake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelStake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { vm.cancelStake(); vm.back() }) { Text("Back") }
     }
 
     vm.dryRunReport?.let { report ->
