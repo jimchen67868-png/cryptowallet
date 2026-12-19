@@ -59,7 +59,11 @@ object WalletConnect {
                 connectionType = ConnectionType.AUTOMATIC,
                 application = app,
                 metaData = meta,
-                telemetryEnabled = false
+                relay = null,
+                keyServerUrl = null,
+                networkClientTimeout = null,
+                telemetryEnabled = false,
+                onError = { error -> status = "WalletConnect could not start: ${error.throwable.message}" }
             )
             WalletKit.initialize(
                 Wallet.Params.Init(core = CoreClient),
@@ -93,16 +97,8 @@ object WalletConnect {
             )
         }
 
-        override fun onSessionAuthenticate(sessionAuthenticate: Wallet.Model.SessionAuthenticate, verifyContext: Wallet.Model.VerifyContext) {
-            notice = "An app asked to sign in with this wallet. Ignored: this wallet is connect-only and does not sign for apps yet."
-        }
-
         override fun onSessionRequest(sessionRequest: Wallet.Model.SessionRequest, verifyContext: Wallet.Model.VerifyContext) {
             refuse(sessionRequest)
-        }
-
-        override fun onAuthRequest(authRequest: Wallet.Model.AuthRequest, verifyContext: Wallet.Model.VerifyContext) {
-            notice = "An app asked to sign in with this wallet. Ignored: this wallet is connect-only and does not sign for apps yet."
         }
 
         override fun onSessionDelete(sessionDelete: Wallet.Model.SessionDelete) { refreshSessions() }
