@@ -91,7 +91,8 @@ sealed interface Screen {
     object Home : Screen
     data class Receive(val chain: Chain) : Screen
     data class Send(val chain: Chain, val token: TokenBalance? = null) : Screen
-    data class History(val chain: Chain) : Screen
+    /** [staking]: the history of the network staking happens on (Hoodi on testnet) instead of the wallet's own network. */
+    data class History(val chain: Chain, val staking: Boolean = false) : Screen
     data class Swap(val chain: Chain, val from: TokenBalance? = null) : Screen
     data class Bridge(val chain: Chain, val from: TokenBalance? = null) : Screen
     data class Stake(val chain: Chain) : Screen
@@ -218,6 +219,16 @@ class WalletViewModel(
         get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge || screen is Screen.Stake ||
             screen == Screen.NetworkSettings || screen == Screen.MainnetWarning ||
             screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import || screen == Screen.ImportKey
+
+    /** Testnet home screen: false shows the Sepolia test networks, true shows only the Hoodi (Lido staking) test network. */
+    var hoodiView by mutableStateOf(settings.hoodiView)
+        private set
+
+    fun showHoodi(on: Boolean) {
+        hoodiView = on
+        settings.hoodiView = on
+        if (on) loadStaked(Chain.ETH)
+    }
 
     fun clearMessage() { message = null; copyPayload = null }
     fun goTo(s: Screen) { screen = s }
@@ -1363,12 +1374,19 @@ class WalletViewModel(
         loadHistory(chain)
     }
 
+    /** The Hoodi card's history (the staking network's own transactions). */
+    fun openStakeHistory() {
+        screen = Screen.History(Chain.ETH, staking = true)
+        loadHistory(Chain.ETH)
+    }
+
     fun loadHistory(chain: Chain) {
         val acc = accounts.firstOrNull { it.chain == chain } ?: return
         val provider = providers.first { it.chain == chain }
         history = HistoryUi.Loading
         viewModelScope.launch(guard) {
-            val r = runCatching { provider.getHistory(acc.address) }
+            val staking = (screen as? Screen.History)?.staking == true
+            val r = runCatching { if (staking) provider.stakeHistory(acc.address) else provider.getHistory(acc.address) }
             if ((screen as? Screen.History)?.chain != chain) return@launch // user navigated away
             history = r.fold(
                 onSuccess = { list -> HistoryUi.Loaded(list.sortedByDescending { it.timeSec ?: Long.MAX_VALUE }) },
@@ -1397,13 +1415,14 @@ class WalletViewModel(
     }
 
     /** The explorer page of this wallet's own address on [chain], or null. */
-    fun addressUrl(chain: Chain): String? {
+    fun addressUrl(chain: Chain, staking: Boolean = false): String? {
         val acc = accounts.firstOrNull { it.chain == chain } ?: return null
-        return providers.first { it.chain == chain }.addressUrl(acc.address)
+        val p = providers.first { it.chain == chain }
+        return if (staking) p.stakeAddressUrl(acc.address) else p.addressUrl(acc.address)
     }
 
-    fun explorerUrl(chain: Chain, txId: String): String =
-        providers.first { it.chain == chain }.explorerUrl(txId)
+    fun explorerUrl(chain: Chain, txId: String, staking: Boolean = false): String =
+        providers.first { it.chain == chain }.let { p -> if (staking) p.stakeExplorerUrl(txId) ?: p.explorerUrl(txId) else p.explorerUrl(txId) }
 
     // ---- tokens ----
     fun addToken(chain: Chain, contract: String) {

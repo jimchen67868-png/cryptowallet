@@ -16,7 +16,7 @@ internal object ScreenMemory {
         Screen.NetworkSettings -> "network"
         is Screen.Receive -> "receive|${s.chain.name}"
         is Screen.Send -> "send|${s.chain.name}"
-        is Screen.History -> "history|${s.chain.name}"
+        is Screen.History -> if (s.staking) null else "history|${s.chain.name}"
         is Screen.Swap -> "swap|${s.chain.name}"
         is Screen.Bridge -> "bridge|${s.chain.name}"
         else -> null

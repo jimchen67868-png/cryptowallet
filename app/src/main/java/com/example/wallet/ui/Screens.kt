@@ -95,7 +95,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 Screen.Home -> HomeScreen(vm, activity)
                 is Screen.Receive -> ReceiveScreen(vm, s.chain)
                 is Screen.Send -> SendScreen(vm, activity, s.chain, s.token)
-                is Screen.History -> HistoryScreen(vm, s.chain)
+                is Screen.History -> HistoryScreen(vm, s.chain, s.staking)
                 is Screen.Swap -> SwapScreen(vm, activity, s.chain, s.from)
                 is Screen.Bridge -> BridgeScreen(vm, activity, s.chain, s.from)
                 is Screen.Stake -> StakeScreen(vm, activity, s.chain)
@@ -449,7 +449,16 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         } else {
             TextButton(onClick = { vm.goTo(Screen.NetworkSettings) }) { Text("Network: testnet (change)") }
         }
-        vm.portfolioUsd()?.let {
+        val hoodiOnly = vm.isTestnet && vm.hoodiView
+        if (vm.isTestnet) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Sepolia") }
+                else OutlinedButton(onClick = { vm.showHoodi(false) }, modifier = Modifier.weight(1f)) { Text("Sepolia") }
+                if (hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Hoodi") }
+                else OutlinedButton(onClick = { vm.showHoodi(true) }, modifier = Modifier.weight(1f)) { Text("Hoodi") }
+            }
+        }
+        if (!hoodiOnly) vm.portfolioUsd()?.let {
             Text("≈ ${formatUsd(it)}", style = MaterialTheme.typography.headlineMedium)
         }
         if (vm.isTestnet) {
@@ -459,10 +468,10 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             )
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(vm.cctpPending, key = { it.id }) { p -> CctpCard(vm, activity, p) }
-            items(vm.bridgeJobs, key = { it.id }) { job -> BridgeJobCard(vm, job) }
-            if (vm.isTestnet) item(key = "hoodi-testnet") { HoodiCard(vm) }
-            items(vm.accounts) { acc ->
+            items(vm.cctpPending.takeIf { !hoodiOnly }.orEmpty(), key = { it.id }) { p -> CctpCard(vm, activity, p) }
+            items(vm.bridgeJobs.takeIf { !hoodiOnly }.orEmpty(), key = { it.id }) { job -> BridgeJobCard(vm, job) }
+            if (hoodiOnly) item(key = "hoodi-testnet") { HoodiCard(vm) }
+            items(vm.accounts.takeIf { !hoodiOnly }.orEmpty()) { acc ->
                 val bal = acc.balance
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -590,6 +599,7 @@ private fun HoodiCard(vm: WalletViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(acc.address)) }) { Text("Copy address") }
                 OutlinedButton(onClick = { vm.loadStaked(Chain.ETH) }) { Text("Refresh") }
+                OutlinedButton(onClick = vm::openStakeHistory) { Text("History") }
             }
         }
     }
@@ -1155,7 +1165,7 @@ private fun etaText(seconds: Long): String = when {
 }
 
 @Composable
-private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
+private fun HistoryScreen(vm: WalletViewModel, chain: Chain, staking: Boolean = false) {
     val uriHandler = LocalUriHandler.current
     var keyDialog by remember { mutableStateOf(false) }
     if (keyDialog) HistoryKeyDialog(vm, chain) { keyDialog = false }
@@ -1165,7 +1175,7 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("${chain.label} history", style = MaterialTheme.typography.headlineSmall)
+            Text(if (staking) "Hoodi testnet history" else "${chain.label} history", style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = { vm.loadHistory(chain) }) { Text("Refresh") }
         }
         when (val h = vm.history) {
@@ -1177,7 +1187,7 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
                         Text(if (h.needsKey) "Enter NodeReal key" else "Change NodeReal key")
                     }
                 }
-                vm.addressUrl(chain)?.let { url ->
+                vm.addressUrl(chain, staking)?.let { url ->
                     Button(onClick = { uriHandler.openUri(url) }, modifier = Modifier.fillMaxWidth()) { Text("Open my address in the block explorer") }
                 }
                 OutlinedButton(onClick = { vm.loadHistory(chain) }, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
@@ -1189,7 +1199,7 @@ private fun HistoryScreen(vm: WalletViewModel, chain: Chain) {
                     Text("Tap a transaction to open it in the block explorer.", style = MaterialTheme.typography.bodySmall)
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(h.items) { tx ->
-                            TxRow(tx) { uriHandler.openUri(vm.explorerUrl(chain, tx.id)) }
+                            TxRow(tx) { uriHandler.openUri(vm.explorerUrl(chain, tx.id, staking)) }
                         }
                     }
                 }

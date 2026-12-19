@@ -21,6 +21,11 @@ class AppSettings(context: Context) {
             .getOrDefault(Network.TESTNET)
         set(value) { prefs.edit().putString(KEY_NETWORK, value.name).apply() }
 
+    /** On the testnet home screen: show the Hoodi (Lido staking) test network instead of Sepolia. A view choice only, nothing secret. */
+    var hoodiView: Boolean
+        get() = prefs.getBoolean(KEY_HOODI_VIEW, false)
+        set(value) { prefs.edit().putBoolean(KEY_HOODI_VIEW, value).apply() }
+
     /** The page the user was on when the app locked (see ui/ScreenMemory). Not secret: a page name and a network, nothing else. */
     val rememberedScreen: String? get() = prefs.getString(KEY_SCREEN, null)
     val rememberedScreenAt: Long get() = prefs.getLong(KEY_SCREEN_AT, 0L)
@@ -40,6 +45,7 @@ class AppSettings(context: Context) {
     private companion object {
         const val KEY_ACTIVE_WALLET = "active_wallet"
         const val KEY_NETWORK = "network"
+        const val KEY_HOODI_VIEW = "hoodi_view"
         const val KEY_SCREEN = "last_screen"
         const val KEY_SCREEN_AT = "last_screen_at"
     }

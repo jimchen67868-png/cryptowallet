@@ -210,6 +210,11 @@ class EthereumProvider(
             "${chain.label} has no free public history service (the usual ones, such as BscScan, need an API key), so this app can't list its transactions itself. " +
                 "Your balance and sending still work; open the address in the block explorer to see its history."
         )
+        blockscoutHistory(api, address)
+    }
+
+    /** ETH transfers (value > 0) plus ERC-20 transfers from a Blockscout REST v2 base, for [address]. */
+    private fun blockscoutHistory(api: String, address: String): List<TxRecord> {
         val me = address.lowercase()
         val out = ArrayList<TxRecord>()
 
@@ -255,7 +260,7 @@ class EthereumProvider(
                 )
             )
         }
-        out
+        return out
     }
 
     private fun fetchItems(url: String): List<JSONObject> {
@@ -621,6 +626,17 @@ class EthereumProvider(
         if (res.hasError()) throw IllegalStateException(res.error.message)
         res.transactionHash
     }
+
+    override suspend fun stakeHistory(userAddress: String): List<TxRecord> = withContext(Dispatchers.IO) {
+        check(supportsStaking) { "Staking history is not available on ${chain.label}" }
+        if (!isTestnet) return@withContext getHistory(userAddress)
+        val api = lido.explorerApi ?: throw UnsupportedOperationException("${lido.label} has no history service in this wallet. Open your address in the block explorer.")
+        blockscoutHistory(api, userAddress)
+    }
+
+    override fun stakeExplorerUrl(txId: String): String? = if (supportsStaking) lido.explorerTx + txId else null
+
+    override fun stakeAddressUrl(address: String): String? = if (supportsStaking) lido.explorerTx.removeSuffix("tx/") + "address/" + address else null
 
     override suspend fun stakedBalance(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
         if (!supportsStaking) return@withContext null

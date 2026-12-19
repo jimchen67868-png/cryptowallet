@@ -52,9 +52,15 @@ internal object Lido {
     const val HOODI_STETH = "0x3508A952176b3c15387C97BE809eaffB1982176a"
     const val SYMBOL = "stETH"
 
-    class Deployment(val steth: String, val chainId: Long, val label: String, val rpcUrl: String?, val explorerTx: String, val testnet: Boolean)
+    /** [explorerApi]: a Blockscout REST v2 base for the history list (the same software as the Sepolia one the app already reads); null where the provider has its own. */
+    class Deployment(
+        val steth: String, val chainId: Long, val label: String, val rpcUrl: String?, val explorerTx: String, val testnet: Boolean,
+        val explorerApi: String? = null
+    )
     val MAINNET = Deployment(STETH, 1L, "Ethereum mainnet", null, "https://etherscan.io/tx/", false)
-    val HOODI = Deployment(HOODI_STETH, 560048L, "Hoodi testnet", "https://rpc.hoodi.ethpandaops.io", "https://hoodi.etherscan.io/tx/", true)
+    val HOODI = Deployment(HOODI_STETH, 560048L, "Hoodi testnet", "https://rpc.hoodi.ethpandaops.io", "https://hoodi.etherscan.io/tx/", true,
+        // Hoodi's Blockscout, from Hardhat's chain descriptor list (apiUrl https://eth-hoodi.blockscout.com/api); the v2 path is the same software as Sepolia's. No response was captured.
+        "https://eth-hoodi.blockscout.com/api/v2")
     const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
     private fun selector(signature: String) = Hash.sha3String(signature).removePrefix("0x").substring(0, 8)

@@ -151,6 +151,14 @@ interface ChainProvider {
     /** The native-coin balance on the network staking happens on (it can differ from the wallet's own balance on testnets), or null. */
     suspend fun stakeEthBalance(userAddress: String): BigDecimal? = null
 
+    /** Transaction list of the network staking happens on (Hoodi on testnet), which is not the wallet's own history there. */
+    suspend fun stakeHistory(userAddress: String): List<TxRecord> =
+        throw UnsupportedOperationException("No staking history for ${chain.label}")
+
+    fun stakeExplorerUrl(txId: String): String? = null
+
+    fun stakeAddressUrl(address: String): String? = null
+
     suspend fun quoteStake(userAddress: String, amount: BigDecimal): StakeQuote =
         throw UnsupportedOperationException("Staking is not available for ${chain.label}")
 
