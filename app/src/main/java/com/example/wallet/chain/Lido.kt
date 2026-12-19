@@ -19,7 +19,9 @@ class StakeQuote(
     /** Estimated network fee in ETH, or null if unknown. */
     val feeEth: BigDecimal?,
     /** How much Lido accepts at this moment (its own stake limit), in wei. */
-    val stakeLimitWei: BigInteger
+    val stakeLimitWei: BigInteger,
+    /** Why this cannot be sent yet (balance too low), or null. A quote with a shortfall is a preview only: it is shown, never signed. */
+    val shortfall: String? = null
 )
 
 /**

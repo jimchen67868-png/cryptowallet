@@ -1085,8 +1085,9 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
                             "This cannot be undone. Getting ETH back is not part of this wallet.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.confirmStake(activity) }, enabled = !vm.sending) { Text("Stake") }
+                        Button(onClick = { vm.confirmStake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Stake") }
                         OutlinedButton(onClick = vm::dryRunStake, enabled = !vm.sending) { Text("Dry run") }
                         TextButton(onClick = vm::cancelStake) { Text("Cancel") }
                     }

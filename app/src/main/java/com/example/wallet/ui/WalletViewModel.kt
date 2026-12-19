@@ -1245,6 +1245,7 @@ class WalletViewModel(
 
     fun confirmStake(activity: FragmentActivity) {
         val q = pendingStake ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
         pendingStake = null
         val provider = netProvider(q.chain)
         val s = seed?.copyOf() ?: return

@@ -535,13 +535,13 @@ class EthereumProvider(
         val data = Lido.encodeSubmit()
         Lido.verifyStake(Lido.STETH, raw, data, raw)?.let { throw IllegalStateException(it) }
         val balance = ethBalanceWei(userAddress)
-        check(balance >= raw) { "Not enough ETH: you have ${ethText(balance)} ETH." }
-        val gas = gasForCall(userAddress, Lido.STETH, raw, data) // fails here, before anything is shown, if Lido would refuse
-        val fee = gas.multiply(web3.ethGasPrice().send().gasPrice)
-        check(balance >= raw + fee) { "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee." }
+        // Too little ETH: still a preview (no gas estimate is possible then), but with a shortfall, so it can be looked at and never sent.
+        val short = if (balance < raw) "Not enough ETH on Ethereum mainnet: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH plus the network fee. Nothing can be sent yet." else null
+        val fee = if (short != null) null else gasForCall(userAddress, Lido.STETH, raw, data).multiply(web3.ethGasPrice().send().gasPrice) // fails here if Lido would refuse
+        val shortfall = short ?: if (balance < raw + fee!!) "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee. Nothing can be sent yet." else null
         StakeQuote(
             chain = chain, user = userAddress, contract = Lido.STETH, amount = amount, amountWei = raw,
-            outSymbol = Lido.SYMBOL, expectedOutWei = raw, feeEth = BigDecimal(fee).movePointLeft(18), stakeLimitWei = limit
+            outSymbol = Lido.SYMBOL, expectedOutWei = raw, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, stakeLimitWei = limit, shortfall = shortfall
         )
     }
 
@@ -558,6 +558,16 @@ class EthereumProvider(
         val data = Lido.encodeSubmit()
         Lido.verifyStake(Lido.STETH, raw, data, raw)?.let { throw IllegalStateException(it) }
         val balance = ethBalanceWei(userAddress)
+        if (balance < raw) {
+            return@withContext "DRY RUN (nothing was signed or sent)\n\n" +
+                "Route: Lido staking, Ethereum mainnet\n" +
+                "To: ${Lido.STETH} (Lido and stETH contract, pinned; it reports its symbol as ${Lido.SYMBOL})\n" +
+                "Call: submit(address) with the zero address as referral, read back and compared with what this wallet builds\n" +
+                "Sends: ${ethText(raw)} ETH from your address $userAddress\n" +
+                "Lido staking: not paused; it accepts up to ${ethText(limit)} ETH right now\n" +
+                "Your ETH balance: ${ethText(balance)} (NOT enough)\n" +
+                "Simulation: skipped, because the balance is below the amount, so the network cannot estimate the call."
+        }
         val gas = gasForCall(userAddress, Lido.STETH, raw, data)
         val fee = gas.multiply(web3.ethGasPrice().send().gasPrice)
         "DRY RUN (nothing was signed or sent)\n\n" +
