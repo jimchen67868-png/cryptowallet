@@ -1,6 +1,12 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// jvmTarget through the compilerOptions DSL (the old kotlinOptions { } block is deprecated in Kotlin 2.x and removed from use here).
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
 // The Across proxy (see proxy/README.md). Set as GitHub Actions variable/secret or as -P gradle properties; both default
@@ -44,7 +50,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 
     testOptions { unitTests { isReturnDefaultValues = true } }
 
@@ -52,7 +57,6 @@ android {
         compose = true
         buildConfig = true
     }
-    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 
     packaging {
         resources {
