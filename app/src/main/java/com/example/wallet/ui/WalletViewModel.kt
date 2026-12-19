@@ -215,7 +215,7 @@ class WalletViewModel(
     private var seed: ByteArray? = null
 
     val canGoBack: Boolean
-        get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge ||
+        get() = screen is Screen.Receive || screen is Screen.Send || screen is Screen.History || screen is Screen.Swap || screen is Screen.Bridge || screen is Screen.Stake ||
             screen == Screen.NetworkSettings || screen == Screen.MainnetWarning ||
             screen == Screen.ConfirmBackup || screen == Screen.ShowBackup || screen == Screen.Import || screen == Screen.ImportKey
 
@@ -223,6 +223,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
+        if (screen is Screen.Stake) pendingStake = null
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -680,6 +681,7 @@ class WalletViewModel(
         refreshPrices()
         accounts.forEach { acc ->
             val provider = providers.first { it.chain == acc.chain }
+            if (provider.supportsStaking) loadStaked(acc.chain)
             viewModelScope.launch(guard) {
                 val result = lookupGate.withPermit { runCatching { Retry.times { provider.getBalance(acc.address) } } }
                 accounts = accounts.map {

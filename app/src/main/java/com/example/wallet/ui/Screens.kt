@@ -461,6 +461,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(vm.cctpPending, key = { it.id }) { p -> CctpCard(vm, activity, p) }
             items(vm.bridgeJobs, key = { it.id }) { job -> BridgeJobCard(vm, job) }
+            if (vm.isTestnet) item(key = "hoodi-testnet") { HoodiCard(vm) }
             items(vm.accounts) { acc ->
                 val bal = acc.balance
                 Card(Modifier.fillMaxWidth()) {
@@ -482,7 +483,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 } else if (prov.supportsBridge) {
                                     TextButton(onClick = { vm.goTo(Screen.Bridge(acc.chain, null)) }) { Text("Swap") }
                                 }
-                                if (prov.supportsStaking) {
+                                if (prov.supportsStaking && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
                                 TextButton(onClick = { vm.openHistory(acc.chain) }) { Text("History") }
@@ -505,6 +506,13 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                         val price = vm.priceOf(acc.chain)
                         if (bal != null && price != null) {
                             Text("≈ ${formatUsd(bal.toDouble() * price)}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        vm.providers.first { it.chain == acc.chain }.let { sp ->
+                            if (sp.supportsStaking && vm.network == Network.MAINNET) {
+                                vm.stakedBalance?.takeIf { it.signum() > 0 }?.let {
+                                    Text("stETH: ${it.stripTrailingZeros().toPlainString()}", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
                         }
                         Text(shorten(acc.address), style = MaterialTheme.typography.bodySmall)
                         vm.tokens[acc.chain].orEmpty().forEach { t ->
@@ -555,6 +563,35 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             onAdd = { vm.addToken(c, it); addTokenFor = null },
             onDismiss = { addTokenFor = null }
         )
+    }
+}
+
+@Composable
+private fun HoodiCard(vm: WalletViewModel) {
+    val acc = vm.accounts.firstOrNull { it.chain == Chain.ETH } ?: return
+    val prov = vm.providers.firstOrNull { it.chain == Chain.ETH && it.supportsStaking } ?: return
+    val clipboard = LocalClipboardManager.current
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("${prov.stakeNetworkName ?: "Hoodi testnet"} · Lido staking", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { vm.goTo(Screen.Stake(Chain.ETH)) }) { Text("Stake") }
+            }
+            Text(
+                vm.stakeEthBalance?.let { "${it.stripTrailingZeros().toPlainString()} ETH" } ?: "Loading…",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            vm.stakedBalance?.let { Text("stETH: ${it.stripTrailingZeros().toPlainString()}", style = MaterialTheme.typography.bodyMedium) }
+            Text(shorten(acc.address), style = MaterialTheme.typography.bodySmall)
+            Text(
+                "A separate test network from the Ethereum (Sepolia) card: Lido's active testnet is Hoodi. Send free Hoodi ETH from a faucet to this same address. Test coins have no value.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(acc.address)) }) { Text("Copy address") }
+                OutlinedButton(onClick = { vm.loadStaked(Chain.ETH) }) { Text("Refresh") }
+            }
+        }
     }
 }
 
