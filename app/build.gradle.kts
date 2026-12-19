@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// web3j 4.9.8 brings bcprov-jdk15on 1.70 and the Reown SDK brings bcprov-jdk18on 1.78.1: the same classes twice, which fails the build.
+// Keep only the newer one (declared directly below, so the key code does not depend on the Reown SDK for it). The unit tests that derive
+// keys and sign transactions are what show that web3j still works with it.
+configurations.configureEach {
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+}
+
 // jvmTarget through the compilerOptions DSL (the old kotlinOptions { } block is deprecated in Kotlin 2.x and removed from use here).
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
@@ -86,6 +93,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1") // the only BouncyCastle provider on the classpath, see the exclude above
     implementation("org.web3j:core:4.9.8")      // BIP-39/32, secp256k1, Ethereum RPC + signing
     implementation("com.google.zxing:core:3.5.3") // QR codes
 
