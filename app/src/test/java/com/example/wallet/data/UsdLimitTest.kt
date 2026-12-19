@@ -29,4 +29,14 @@ class UsdLimitTest {
         assertEquals(1.0, UsdLimit.stablePrice("USDC")!!, 0.0); assertEquals(1.0, UsdLimit.stablePrice("usdt")!!, 0.0); assertEquals(1.0, UsdLimit.stablePrice("USDC.e")!!, 0.0)
         assertNull(UsdLimit.stablePrice("THC")); assertNull(UsdLimit.stablePrice("ETH")); assertNull(UsdLimit.stablePrice(""))
     }
+
+    @Test fun noCap_allowsAnythingAndNeedsNoPrice() {
+        assertNull(UsdLimit.error(1_000_000.0, null, Double.POSITIVE_INFINITY))
+        assertNull(UsdLimit.error(null, 5_000.0, Double.POSITIVE_INFINITY))
+        assertNull("no price on either side is fine without a cap", UsdLimit.error(null, null, Double.POSITIVE_INFINITY))
+    }
+
+    @Test fun theCapIsOffInThisBuild() {
+        assertTrue(AppConfig.MAINNET_TX_LIMIT_USD.isInfinite())
+    }
 }

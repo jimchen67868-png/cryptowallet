@@ -557,6 +557,30 @@ class EthereumProvider(
         if (!supportsStaking) null else BigDecimal(stakeBalanceWei(userAddress)).movePointLeft(18)
     }
 
+    /**
+     * Gas to show as a fee. Normally the real call. When the balance is below the amount the network refuses to simulate it, so a 1 wei stake stands in
+     * (the gas hardly depends on the amount), and with no ETH at all the Lido contract itself stands in as sender. The second value says the figure is rough.
+     * Only ever used for fee text and the Max button, never for sending.
+     */
+    private fun stakeGasForDisplay(user: String, raw: BigInteger, balance: BigInteger, data: String): Pair<BigInteger, Boolean> = when {
+        balance >= raw -> Pair(stakeGas(user, lido.steth, raw, data), false)
+        balance >= BigInteger.ONE -> Pair(stakeGas(user, lido.steth, BigInteger.ONE, data), true)
+        else -> Pair(stakeGas(lido.steth, lido.steth, BigInteger.ONE, data), true)
+    }
+
+    override suspend fun maxStakeAmount(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
+        if (!supportsStaking) return@withContext null
+        val balance = stakeBalanceWei(userAddress)
+        if (balance.signum() == 0) return@withContext BigDecimal.ZERO
+        val data = Lido.encodeSubmit()
+        val gas = stakeGasForDisplay(userAddress, balance, balance, data).first
+        // a tenth on top of the fee, because the gas price can move before the transaction is sent
+        val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice).multiply(BigInteger.valueOf(11)).divide(BigInteger.TEN)
+        var max = balance - fee
+        runCatching { Lido.decodeUint(stakeCall(lido.steth, Lido.STAKE_LIMIT_CALL)) }.getOrNull()?.let { if (it < max) max = it }
+        if (max.signum() <= 0) BigDecimal.ZERO else BigDecimal(max).movePointLeft(18)
+    }
+
     override suspend fun quoteStake(userAddress: String, amount: BigDecimal): StakeQuote = withContext(Dispatchers.IO) {
         check(supportsStaking) { "Staking with Lido is not available on ${chain.label}" }
         val raw = rawAmount(amount, 18)
@@ -565,14 +589,21 @@ class EthereumProvider(
         val data = Lido.encodeSubmit()
         Lido.verifyStake(lido.steth, raw, data, raw, lido.steth)?.let { throw IllegalStateException(it) }
         val balance = stakeBalanceWei(userAddress)
-        // Too little ETH: still a preview (no gas estimate is possible then), but with a shortfall, so it can be looked at and never sent.
-        val short = if (balance < raw) "Not enough ETH on ${lido.label}: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH plus the network fee. Nothing can be sent yet." else null
-        val fee = if (short != null) null else stakeGas(userAddress, lido.steth, raw, data).multiply(stakeWeb3.ethGasPrice().send().gasPrice) // fails here if Lido would refuse
-        val shortfall = short ?: if (balance < raw + fee!!) "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee. Nothing can be sent yet." else null
+        // With enough ETH the real call is simulated here (it fails before anything is shown if Lido would refuse). With too little ETH the preview
+        // still shows a fee, from a stand-in simulation, plus a shortfall, so it can be looked at and never sent.
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        val est = if (balance >= raw) stakeGasForDisplay(userAddress, raw, balance, data) else runCatching { stakeGasForDisplay(userAddress, raw, balance, data) }.getOrNull()
+        val fee = est?.first?.multiply(gasPrice)
+        val shortfall = when {
+            balance < raw -> "Not enough ETH on ${lido.label}: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH" +
+                (fee?.let { " plus about ${ethText(it)} ETH network fee" } ?: " plus the network fee") + ". Nothing can be sent yet."
+            fee != null && balance < raw + fee -> "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee. Nothing can be sent yet."
+            else -> null
+        }
         StakeQuote(
             chain = chain, user = userAddress, contract = lido.steth, amount = amount, amountWei = raw,
             outSymbol = Lido.SYMBOL, expectedOutWei = raw, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, stakeLimitWei = limit, shortfall = shortfall,
-            networkName = lido.label, explorerTxUrl = lido.explorerTx
+            networkName = lido.label, explorerTxUrl = lido.explorerTx, feeRough = est?.second == true
         )
     }
 
@@ -598,7 +629,10 @@ class EthereumProvider(
             return@withContext head +
                 "Lido staking: not paused; it accepts up to ${ethText(limit)} ETH right now\n" +
                 "Your ETH balance on ${lido.label}: ${ethText(balance)} (NOT enough)\n" +
-                "Simulation: skipped, because the balance is below the amount, so the network cannot estimate the call."
+                (runCatching { stakeGasForDisplay(userAddress, raw, balance, data) }.getOrNull()?.let { (g, _) ->
+                    "Network fee: about ${ethText(g.multiply(stakeWeb3.ethGasPrice().send().gasPrice))} ETH (rough: simulated with a stand-in, because the balance is below the amount; gas $g)\n"
+                } ?: "Network fee: could not be estimated\n") +
+                "Simulation of the real amount: skipped, because the balance is below it, so the network cannot estimate the call."
         }
         val gas = stakeGas(userAddress, lido.steth, raw, data)
         val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice)
@@ -680,18 +714,17 @@ class EthereumProvider(
         val approveData = Lido.encodeApprove(lido.queue, raw)
         Lido.verifyApprove(lido.steth, BigInteger.ZERO, approveData, raw, lido.steth, lido.queue)?.let { throw IllegalStateException(it) }
         Lido.verifyRequest(lido.queue, BigInteger.ZERO, Lido.encodeRequest(raw, userAddress), raw, userAddress, lido.queue)?.let { throw IllegalStateException(it) }
-        var shortfall: String? = null
-        var fee: BigInteger? = null
-        if (stBal < raw) {
-            shortfall = "Not enough stETH on ${lido.label}: you have ${ethText(stBal)}, this needs ${ethText(raw)}. Nothing can be sent yet."
-        } else if (ethBal.signum() == 0) {
-            shortfall = "No ETH on ${lido.label} to pay the network fee. Nothing can be sent yet."
-        } else {
-            // the approval can be estimated now; the request itself only after the approval is mined, so with an approval only its fee is known
-            val data = if (needsApproval) approveData else Lido.encodeRequest(raw, userAddress)
-            val to = if (needsApproval) lido.steth else lido.queue
-            fee = stakeGas(userAddress, to, BigInteger.ZERO, data).multiply(gasPrice)
-            if (ethBal < fee) shortfall = "Not enough ETH for the network fee: about ${ethText(fee)} ETH needed. Nothing can be sent yet."
+        // The approval can be estimated at any time (it needs neither stETH nor ETH); the request itself only with the stETH in hand and the queue approved,
+        // so with an approval to make only its fee is known, and with too little stETH and no approval needed no fee can be shown.
+        val feeData = if (needsApproval) approveData else Lido.encodeRequest(raw, userAddress)
+        val feeTo = if (needsApproval) lido.steth else lido.queue
+        val fee: BigInteger? = runCatching { stakeGas(userAddress, feeTo, BigInteger.ZERO, feeData).multiply(gasPrice) }.getOrNull()
+        val shortfall: String? = when {
+            stBal < raw -> "Not enough stETH on ${lido.label}: you have ${ethText(stBal)}, this needs ${ethText(raw)}." +
+                (fee?.let { " The network fee would be about ${ethText(it)} ETH." } ?: "") + " Nothing can be sent yet."
+            fee != null && ethBal < fee -> "Not enough ETH for the network fee: about ${ethText(fee)} ETH needed, you have ${ethText(ethBal)}. Nothing can be sent yet."
+            ethBal.signum() == 0 -> "No ETH on ${lido.label} to pay the network fee. Nothing can be sent yet."
+            else -> null
         }
         UnstakeQuote(
             chain = chain, user = userAddress, steth = lido.steth, queue = lido.queue, amount = amount, amountWei = raw,

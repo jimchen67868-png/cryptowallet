@@ -6,10 +6,12 @@ enum class Network { TESTNET, MAINNET }
 
 object AppConfig {
     /**
-     * Per-transaction cap on mainnet, in USD. Sends above it (or of assets with no known price)
-     * are blocked. Raise it only after the code has been reviewed and proven with small amounts.
+     * Per-transaction cap on mainnet, in USD. Sends above a finite cap (or of assets with no known price)
+     * are blocked. Infinity means no cap: removed at the owner's request on 2026-12-19, it was $100 before.
+     * Set a finite number to bring it back; nothing else needs to change. Route-specific caps of single
+     * providers (for example the $25 of the NEAR Intents routes) are separate and stay.
      */
-    const val MAINNET_TX_LIMIT_USD = 100.0
+    const val MAINNET_TX_LIMIT_USD = Double.POSITIVE_INFINITY
 }
 
 /** Non-secret app settings. */

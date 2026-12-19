@@ -16,7 +16,7 @@ Home screen -> **Network** -> *Switch to mainnet...* (type MAINNET to confirm). 
 Ethereum mainnet (publicnode RPC, Blockscout history), Bitcoin mainnet (`bc1q...`, path `m/84'/0'/0'/0/0`, mempool.space), Solana mainnet-beta.
 Safeguards built in:
 - Warning screen with typed confirmation; red MAINNET banner on the home screen
-- Per-transaction cap `AppConfig.MAINNET_TX_LIMIT_USD` (default $100). Assets with no known price (custom tokens, CoinGecko down) cannot be sent on mainnet
+- Per-transaction cap `AppConfig.MAINNET_TX_LIMIT_USD`: OFF in this build (infinity; it was $100 until 2026-12-19). Set a finite number to bring it back; with a cap, assets with no known price (custom tokens, CoinGecko down) cannot be sent on mainnet
 - Fingerprint/PIN required again right before every mainnet signature
 - Custom tokens are stored per network
 Public RPC endpoints are rate-limited; for real use put your own provider keys in `AppContainer`.
@@ -108,7 +108,7 @@ decodes it and refuses unless ALL of this holds, with the checks tested against 
   `bridged amount = amount - fee` exactly (LI.FI's service fee is 0.25%);
 - the Across deposit pays you (recipient and refund address), in the right tokens, with a sane output share and deadlines;
 - you receive at least 95% of what you put in. Total cost = LI.FI 0.25% + Across fee (about 0.4% on a $2 test).
-Also: exact-amount approval only, a fresh quote after the approval confirms, simulation before sending, the $100 mainnet cap and a
+Also: exact-amount approval only, a fresh quote after the approval confirms, simulation before sending, the mainnet cap (currently off) and a
 fingerprint/PIN prompt. Status comes from LI.FI `/v1/status` by deposit hash.
 
 **Limits of this release.** Only Arbitrum as the origin chain is pinned: its fee-step contract and recipient were observed in a real
@@ -162,7 +162,7 @@ authorised steps, because Across fills on the destination chain after the deposi
 2. **Swap on arrival.** A job card appears on Home and the wallet polls LI.FI `/v1/status` plus your destination balance.
    Arrival = balance up by >= 99.9% of the quoted amount **and** LI.FI reports DONE/COMPLETED (or the status API is unreachable or does not know the transfer yet). When it lands
    you tap **Review swap**: a FRESH ParaSwap quote is taken from the real arrived amount (never more than quoted), `SwapGuard`
-   checks the calldata as for any swap, the $100 cap is re-applied, and you confirm with fingerprint/PIN again. A warning shows
+   checks the calldata as for any swap, the cap (currently off) would be re-applied, and you confirm with fingerprint/PIN again. A warning shows
    if the price is more than 3% worse than the preview.
 Jobs are saved (non-secret: chains, amounts, deposit tx id) so a bridge in flight survives the app being closed. Polling only
 runs while the app is unlocked; the wallet is locked in the background by design, so reopen it to resume. If the swap fails or you
@@ -199,7 +199,7 @@ Things that differ from other chains and are included in the fee shown before yo
 - Sending TRX to an address that has never been used burns an extra ~1 TRX (account creation).
 - A USDT transfer needs "energy". Without staked TRX the energy is burned from your TRX balance: several TRX, more if the recipient holds no USDT yet.
   You need TRX in the same wallet to send USDT. The fee estimate comes from a `triggerconstantcontract` simulation; `fee_limit` is the estimate + 25% (max 200 TRX).
-- The $100 mainnet cap applies to the amount of TRX/USDT, not to the fee.
+- The mainnet cap (currently off) applies to the amount of TRX/USDT, not to the fee.
 Not supported: staking/resources, TRC-10 tokens, custom TRC-20 tokens, swapping USDT-TRON.
 Verified here: addresses (priv key 1 and the standard mnemonic), the protobuf bytes and txID against published TronGrid captures,
 signing against an independent Python implementation. **Not run against live networks from the dev environment:** the first real use

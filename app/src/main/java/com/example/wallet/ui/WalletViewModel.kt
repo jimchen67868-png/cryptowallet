@@ -745,7 +745,7 @@ class WalletViewModel(
 
     /** Mainnet safety limit. Returns an error message, or null if the amount is allowed. */
     private fun limitError(chain: Chain, tokenId: String?, amount: BigDecimal): String? {
-        if (network != Network.MAINNET) return null
+        if (network != Network.MAINNET || AppConfig.MAINNET_TX_LIMIT_USD.isInfinite()) return null
         val unit = priceOf(chain, tokenId)
             ?: return "The USD value of this asset can't be verified right now, so the mainnet safety " +
                 "limit can't be applied. Try again shortly. Unpriced or custom tokens can't be sent on mainnet in this build."
@@ -1262,6 +1262,23 @@ class WalletViewModel(
 
     fun cancelStake() { pendingStake = null }
 
+    /** Fills the stake amount with what is left after the network fee: the balance on the staking network, minus the fee, up to Lido's current limit. */
+    fun fillMaxStake(chain: Chain, onResult: (String) -> Unit) {
+        val provider = netProvider(chain)
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        if (!provider.supportsStaking) return
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.maxStakeAmount(acc.address) }
+                .onSuccess { v ->
+                    if (v == null || v.signum() <= 0) message = "Not enough ETH to stake after the network fee"
+                    else onResult(v.stripTrailingZeros().toPlainString())
+                }
+                .onFailure { message = it.message ?: "Could not read your balance" }
+            sending = false
+        }
+    }
+
     // ---- unstaking (Lido withdrawal queue) ----
 
     var withdrawals by mutableStateOf<List<WithdrawalInfo>>(emptyList())
@@ -1540,6 +1557,67 @@ class WalletViewModel(
     }
 
     // ---- send ----
+    /** The fee of a plain native transfer, probed with half the balance (the full balance leaves nothing for the fee, so it cannot be estimated). Null if unknown. */
+    private suspend fun probeNativeFee(provider: ChainProvider, from: String, to: String, balance: BigDecimal): BigDecimal? {
+        val half = balance.divide(BigDecimal(2), balance.scale(), java.math.RoundingMode.DOWN).let { if (it.signum() > 0) it else balance }
+        return runCatching { provider.estimateFee(from, to, half) }.getOrNull()
+    }
+
+    /** Fills the Send amount with everything that can be sent: a token's whole balance, or the coin balance minus the network fee. */
+    fun fillMaxSend(chain: Chain, token: TokenBalance?, to: String, onResult: (String) -> Unit) {
+        if (token != null) { onResult(token.balance.stripTrailingZeros().toPlainString()); return }
+        val provider = providers.first { it.chain == chain }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val balance = acc.balance
+        if (balance == null || balance.signum() <= 0) { message = "No ${chain.symbol} to send"; return }
+        val target = to.trim().takeIf { provider.isValidAddress(it) } ?: acc.address
+        sending = true
+        viewModelScope.launch(guard) {
+            var result: BigDecimal? = null
+            var fee = probeNativeFee(provider, acc.address, target, balance)
+            // the fee is known for a probe amount; check it against the amount it leaves and widen once or twice if the real fee came out higher
+            var tries = 0
+            while (fee != null && tries < 3 && result == null) {
+                tries++
+                val candidate = balance.subtract(fee.add(fee.divide(BigDecimal(20), fee.scale(), java.math.RoundingMode.UP)))
+                if (candidate.signum() <= 0) break
+                val real = runCatching { provider.estimateFee(acc.address, target, candidate) }.getOrNull()
+                if (real != null && candidate.add(real) <= balance) result = candidate
+                else {
+                    val base = real ?: fee
+                    fee = base.multiply(BigDecimal("1.5")).setScale(base.scale(), java.math.RoundingMode.UP)
+                }
+            }
+            sending = false
+            val r = result
+            if (r == null || r.signum() <= 0) message = "Could not work out the maximum after the network fee. Enter the amount by hand."
+            else onResult(r.stripTrailingZeros().toPlainString())
+        }
+    }
+
+    /**
+     * Fills the Swap amount: a token's whole balance, or for the coin the balance minus a reserve of twenty times the fee of a plain transfer, because a swap
+     * costs far more than a transfer. The reserve is a rule of thumb; the quote shows the exact fee and a shortfall if it was too small.
+     */
+    fun fillMaxSwap(chain: Chain, from: TokenBalance?, onResult: (String) -> Unit) {
+        if (from != null) { onResult(from.balance.stripTrailingZeros().toPlainString()); return }
+        val provider = providers.first { it.chain == chain }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val balance = acc.balance
+        if (balance == null || balance.signum() <= 0) { message = "No ${chain.symbol} to swap"; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            val reserve = probeNativeFee(provider, acc.address, acc.address, balance)?.multiply(BigDecimal(20))
+            sending = false
+            val max = reserve?.let { balance.subtract(it) }
+            if (reserve == null || max == null || max.signum() <= 0) message = "Could not work out a maximum that leaves enough for the network fee. Enter the amount by hand."
+            else {
+                onResult(max.stripTrailingZeros().toPlainString())
+                message = "Max leaves about ${reserve.stripTrailingZeros().toPlainString()} ${chain.symbol} for network fees. The quote shows the exact fee."
+            }
+        }
+    }
+
     /** Validates, estimates the fee, then shows the confirmation dialog. */
     fun reviewSend(chain: Chain, token: TokenBalance?, to: String, amountText: String) {
         val provider = providers.first { it.chain == chain }

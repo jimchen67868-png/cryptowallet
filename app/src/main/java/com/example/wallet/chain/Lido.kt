@@ -25,7 +25,9 @@ class StakeQuote(
     /** "Ethereum mainnet" or "Hoodi testnet". */
     val networkName: String = "Ethereum mainnet",
     /** Block explorer transaction page prefix of that network. */
-    val explorerTxUrl: String = "https://etherscan.io/tx/"
+    val explorerTxUrl: String = "https://etherscan.io/tx/",
+    /** True if [feeEth] was simulated with a stand-in (the balance is below the amount), so it is a rough figure. */
+    val feeRough: Boolean = false
 )
 
 /** One of the user's Lido withdrawal requests, as the queue reports it. */

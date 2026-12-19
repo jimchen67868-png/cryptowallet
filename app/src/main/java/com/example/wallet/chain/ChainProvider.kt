@@ -145,6 +145,9 @@ interface ChainProvider {
     /** True if this network can stake its native coin from the wallet (Ethereum mainnet, through Lido; see [Lido]). */
     val supportsStaking: Boolean get() = false
 
+    /** The most ETH that can be staked now: the balance minus the network fee (and Lido's current limit), or null if unknown. Zero if there is not enough. */
+    suspend fun maxStakeAmount(userAddress: String): BigDecimal? = null
+
     /** Name of the network staking happens on ("Ethereum mainnet", "Hoodi testnet"), or null if this provider cannot stake. */
     val stakeNetworkName: String? get() = null
 

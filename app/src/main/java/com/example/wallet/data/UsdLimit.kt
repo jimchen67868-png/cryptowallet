@@ -13,6 +13,7 @@ object UsdLimit {
 
     /** Null if allowed. The larger of the two known values is the one held to the limit. */
     fun error(inUsd: Double?, outUsd: Double?, limit: Double): String? {
+        if (limit.isInfinite()) return null // no cap configured, so nothing to check and no price needed
         val usd = listOfNotNull(inUsd, outUsd).maxOrNull()
             ?: return "Neither the asset you send nor the one you receive has a USD price right now, so the mainnet safety limit can't be applied. " +
                 "Swap it for a priced asset (BNB, ETH, USDT or USDC) instead, or try again shortly."

@@ -58,7 +58,6 @@ import com.example.wallet.chain.BridgeSwapJob
 import com.example.wallet.chain.BridgeSwapLogic
 import com.example.wallet.chain.Chain
 import com.example.wallet.chain.JobStage
-import com.example.wallet.data.AppConfig
 import com.example.wallet.data.Network
 import com.example.wallet.chain.SwapAsset
 import com.example.wallet.chain.TokenBalance
@@ -668,13 +667,16 @@ private fun SendScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
                 label = { Text("Recipient address") },
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
-                value = amount, onValueChange = { amount = it },
-                label = { Text("Amount ($asset)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = amount, onValueChange = { amount = it },
+                    label = { Text("Amount ($asset)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = { vm.fillMaxSend(chain, token, to) { amount = it } }, enabled = !vm.sending) { Text("Max") }
+            }
             val unitPrice = vm.priceOf(chain, token?.id)
             val typed = com.example.wallet.data.AmountParser.parse(amount)
             if (unitPrice != null && typed != null && typed.signum() > 0) {
@@ -738,7 +740,7 @@ private fun MainnetWarningScreen(vm: WalletViewModel) {
         Text("You are about to use real money. Please read this carefully:")
         Text("• This is a starter project. Its code has not been audited or tested with real funds.")
         Text("• Transactions cannot be reversed. A wrong address or a bug can lose funds permanently.")
-        Text("• Each send is capped at about $${AppConfig.MAINNET_TX_LIMIT_USD.toInt()} and needs your fingerprint or PIN.")
+        Text("• This build has no spending cap. Each send needs your fingerprint or PIN, so check the amount and the address on the confirmation every time.")
         Text("• Start with an amount you can afford to lose, and make sure your recovery phrase backup is correct.")
         Text("• Anyone with your recovery phrase can take everything. Never share or photograph it.")
         OutlinedTextField(
@@ -777,13 +779,16 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
                 OutlinedButton(onClick = { toIndex = i }, modifier = Modifier.fillMaxWidth()) { Text(o.symbol + if (o.curated) "" else " (custom)") }
             }
         }
-        OutlinedTextField(
-            value = amount, onValueChange = { amount = it },
-            label = { Text("Amount ($fromSymbol)") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = amount, onValueChange = { amount = it },
+                label = { Text("Amount ($fromSymbol)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { vm.fillMaxSwap(chain, from) { amount = it } }, enabled = !vm.sending) { Text("Max") }
+        }
         val unitPrice = vm.priceOf(chain, from?.id)
         val typed = com.example.wallet.data.AmountParser.parse(amount)
         if (unitPrice != null && typed != null && typed.signum() > 0) {
@@ -1101,15 +1106,18 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
         Text("• stETH is not ETH. It can trade slightly below ETH, and a smart-contract bug at Lido could lose funds.")
         if (mainnet) Text("• This wallet does not do Lido withdrawals. To get ETH back, add the stETH token (contract ${com.example.wallet.chain.Lido.STETH}) and swap it, or use Lido's own withdrawal page. Swapping stETH has not been tested in this wallet.")
         else Text("• Test stETH (contract ${com.example.wallet.chain.Lido.HOODI_STETH}) has no value and this wallet cannot swap or withdraw it. The point of the test is to see the stake go through.")
-        if (mainnet) Text("• Capped at about $${AppConfig.MAINNET_TX_LIMIT_USD.toInt()} per transaction, fingerprint required. Try a dry run first.")
+        if (mainnet) Text("• No spending cap: fingerprint required for each transaction. Try a dry run first.")
         Text("Your ETH on $netName: ${vm.stakeEthBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your stETH: ${vm.stakedBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}")
-        OutlinedTextField(
-            value = amount, onValueChange = { amount = it },
-            label = { Text("Amount (ETH)") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = amount, onValueChange = { amount = it },
+                label = { Text("Amount (ETH)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { vm.fillMaxStake(chain) { amount = it } }, enabled = !vm.sending) { Text("Max") }
+        }
         val unitPrice = if (mainnet) vm.priceOf(chain, null) else null
         val typed = com.example.wallet.data.AmountParser.parse(amount)
         if (unitPrice != null && typed != null && typed.signum() > 0) {
@@ -1131,7 +1139,7 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
                         "Stake ${q.amount.stripTrailingZeros().toPlainString()} ETH$usd with Lido.\n\n" +
                             "To: ${q.contract}\n(Lido and stETH contract, pinned in this wallet)\n\n" +
                             "You receive: about ${java.math.BigDecimal(q.expectedOutWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${q.outSymbol}, at your own address ${q.user}\n\n" +
-                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH${if (q.feeRough) " (rough estimate, your balance is below the amount)" else ""}\n\n" +
                             "This cannot be undone. Getting ETH back is not part of this wallet.",
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1148,13 +1156,21 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
         Text("Unstake: get ETH back", style = MaterialTheme.typography.titleMedium)
         Text("Your stETH goes into Lido's withdrawal queue. Once Lido finalizes the request (it can take days, longer when the queue is busy) you claim the ETH here, one for one. No rewards are earned while you wait. Each step costs a network fee.")
         var unstakeAmount by remember { mutableStateOf("") }
-        OutlinedTextField(
-            value = unstakeAmount, onValueChange = { unstakeAmount = it },
-            label = { Text("Amount (stETH)") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = unstakeAmount, onValueChange = { unstakeAmount = it },
+                label = { Text("Amount (stETH)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            // two wei less than the balance: stETH can move one or two wei less than it shows because of share rounding
+            val stBal = vm.stakedBalance
+            OutlinedButton(
+                onClick = { stBal?.let { b -> unstakeAmount = b.subtract(java.math.BigDecimal(2).movePointLeft(18)).stripTrailingZeros().toPlainString() } },
+                enabled = !vm.sending && stBal != null && stBal.signum() > 0
+            ) { Text("Max") }
+        }
         Button(
             onClick = { vm.requestUnstakeQuote(chain, unstakeAmount) },
             enabled = !vm.sending && unstakeAmount.isNotBlank(),
