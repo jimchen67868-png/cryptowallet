@@ -9,7 +9,7 @@ class StakeQuote(
     val chain: Chain,
     /** The address that stakes and receives the stETH (Lido mints to the sender; the call has no recipient field). */
     val user: String,
-    /** The contract the ETH goes to: always [Lido.STETH]. */
+    /** The contract the ETH goes to: the pinned Lido contract of that network, see [Lido.MAINNET] and [Lido.HOODI]. */
     val contract: String,
     val amount: BigDecimal,
     val amountWei: BigInteger,
@@ -21,7 +21,11 @@ class StakeQuote(
     /** How much Lido accepts at this moment (its own stake limit), in wei. */
     val stakeLimitWei: BigInteger,
     /** Why this cannot be sent yet (balance too low), or null. A quote with a shortfall is a preview only: it is shown, never signed. */
-    val shortfall: String? = null
+    val shortfall: String? = null,
+    /** "Ethereum mainnet" or "Hoodi testnet". */
+    val networkName: String = "Ethereum mainnet",
+    /** Block explorer transaction page prefix of that network. */
+    val explorerTxUrl: String = "https://etherscan.io/tx/"
 )
 
 /**
@@ -33,6 +37,10 @@ class StakeQuote(
  * `submit(address _referral)` as "Stake ETH". Before every quote and send the wallet also asks the contract itself for `symbol()` and refuses unless it
  * answers "stETH", checks that staking is not paused and that Lido's current stake limit covers the amount. Mainnet Ethereum only: no testnet address is pinned.
  *
+ * Testnet: Lido's Sepolia deployment is marked fully deprecated in its documentation; the active Lido testnet is Hoodi (chain id 560048). The Hoodi
+ * address below is the "Lido and stETH token" proxy on docs.lido.fi/deployed-contracts/hoodi, and the RPC is the ethPandaOps one from the viem chain
+ * definition. The wallet's own Ethereum testnet is Sepolia, so staking talks to Hoodi through its own connection and balance; nothing else uses it.
+ *
  * Not built: withdrawals through Lido's own queue (request, wait, claim). stETH can be sold on a DEX instead; see the screen text.
  *
  * Calldata is built by hand, like [Stargate]; the selectors and the byte layout were checked against an independent Keccak-256, see LidoTest.
@@ -40,7 +48,13 @@ class StakeQuote(
 internal object Lido {
     /** Lido (core pool) and the stETH token, Ethereum mainnet. */
     const val STETH = "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84"
+    /** Lido and stETH token on the Hoodi testnet (docs.lido.fi/deployed-contracts/hoodi, captured 2026-12-19). */
+    const val HOODI_STETH = "0x3508A952176b3c15387C97BE809eaffB1982176a"
     const val SYMBOL = "stETH"
+
+    class Deployment(val steth: String, val chainId: Long, val label: String, val rpcUrl: String?, val explorerTx: String, val testnet: Boolean)
+    val MAINNET = Deployment(STETH, 1L, "Ethereum mainnet", null, "https://etherscan.io/tx/", false)
+    val HOODI = Deployment(HOODI_STETH, 560048L, "Hoodi testnet", "https://rpc.hoodi.ethpandaops.io", "https://hoodi.etherscan.io/tx/", true)
     const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
     private fun selector(signature: String) = Hash.sha3String(signature).removePrefix("0x").substring(0, 8)
@@ -66,8 +80,8 @@ internal object Lido {
      * Null if the transaction is exactly the plain Lido stake the user asked for: to the pinned contract, the ETH amount as value, and call data that is
      * nothing but `submit(0x0)`. Run on the final values, right before signing.
      */
-    fun verifyStake(to: String, valueWei: BigInteger, data: String, expectedWei: BigInteger): String? {
-        if (!to.equals(STETH, ignoreCase = true)) return "The transaction does not go to the Lido contract this wallet has pinned"
+    fun verifyStake(to: String, valueWei: BigInteger, data: String, expectedWei: BigInteger, pinned: String = STETH): String? {
+        if (!to.equals(pinned, ignoreCase = true)) return "The transaction does not go to the Lido contract this wallet has pinned"
         if (valueWei != expectedWei) return "The transaction value is not the amount you chose"
         if (expectedWei.signum() <= 0) return "The amount must be more than zero"
         if (!data.equals(encodeSubmit(), ignoreCase = true)) return "The call is not the plain Lido submit(address) this wallet builds"

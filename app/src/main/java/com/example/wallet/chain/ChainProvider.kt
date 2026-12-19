@@ -145,6 +145,12 @@ interface ChainProvider {
     /** True if this network can stake its native coin from the wallet (Ethereum mainnet, through Lido; see [Lido]). */
     val supportsStaking: Boolean get() = false
 
+    /** Name of the network staking happens on ("Ethereum mainnet", "Hoodi testnet"), or null if this provider cannot stake. */
+    val stakeNetworkName: String? get() = null
+
+    /** The native-coin balance on the network staking happens on (it can differ from the wallet's own balance on testnets), or null. */
+    suspend fun stakeEthBalance(userAddress: String): BigDecimal? = null
+
     suspend fun quoteStake(userAddress: String, amount: BigDecimal): StakeQuote =
         throw UnsupportedOperationException("Staking is not available for ${chain.label}")
 

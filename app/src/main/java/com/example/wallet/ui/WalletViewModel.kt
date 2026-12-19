@@ -661,6 +661,7 @@ class WalletViewModel(
         pendingBridge = null
         pendingStake = null
         stakedBalance = null
+        stakeEthBalance = null
         bridgeShortfall = null
         swapShortfall = null
         pendingCombo = null
@@ -703,6 +704,7 @@ class WalletViewModel(
         pendingSend = null
         pendingStake = null
         stakedBalance = null
+        stakeEthBalance = null
         pendingCombo = null
         pendingArrival = null
         tokens = emptyMap()
@@ -1206,11 +1208,18 @@ class WalletViewModel(
     var stakedBalance by mutableStateOf<BigDecimal?>(null)
         private set
 
+    /** The ETH balance on the network staking happens on (Hoodi on testnet, which is not the wallet's Sepolia balance); null while unknown. */
+    var stakeEthBalance by mutableStateOf<BigDecimal?>(null)
+        private set
+
     fun loadStaked(chain: Chain) {
         val prov = netProvider(chain)
         if (!prov.supportsStaking) return
         val addr = accounts.firstOrNull { it.chain == chain }?.address ?: return
-        viewModelScope.launch(guard) { stakedBalance = runCatching { prov.stakedBalance(addr) }.getOrNull() }
+        viewModelScope.launch(guard) {
+            stakedBalance = runCatching { prov.stakedBalance(addr) }.getOrNull()
+            stakeEthBalance = runCatching { prov.stakeEthBalance(addr) }.getOrNull()
+        }
     }
 
     fun requestStakeQuote(chain: Chain, amountText: String) {
@@ -1261,7 +1270,7 @@ class WalletViewModel(
             s.fill(0)
             sending = false
             r.onSuccess {
-                message = "Stake submitted. Tx: $it. Your ${q.outSymbol} shows on the staking screen once the transaction is confirmed (about a minute)."
+                message = "Stake submitted on ${q.networkName}. Tx: $it\n${q.explorerTxUrl}$it\nYour ${q.outSymbol} shows on the staking screen once the transaction is confirmed (about a minute)."
                 screen = Screen.Home
                 refreshBalances()
             }.onFailure { message = "Staking failed: ${it.message}" }

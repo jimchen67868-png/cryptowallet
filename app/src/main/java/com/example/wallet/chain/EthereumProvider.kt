@@ -504,51 +504,77 @@ class EthereumProvider(
             sim
     }
 
-    // ---- Lido staking (Ethereum mainnet only): the wallet builds the call itself, see [Lido] ----
+    // ---- Lido staking: Ethereum mainnet, and the Hoodi testnet (Lido's Sepolia deployment is deprecated); the wallet builds the call itself, see [Lido] ----
 
-    override val supportsStaking: Boolean get() = !isTestnet && chain == Chain.ETH
+    private val lido: Lido.Deployment get() = if (isTestnet) Lido.HOODI else Lido.MAINNET
+
+    /** Mainnet staking uses this provider's own connection; the testnet one talks to Hoodi, which the wallet's Sepolia connection cannot reach. */
+    private val stakeWeb3: Web3j by lazy { if (isTestnet) Web3j.build(HttpService(Lido.HOODI.rpcUrl!!)) else web3 }
+
+    override val supportsStaking: Boolean get() = chain == Chain.ETH
+    override val stakeNetworkName: String? get() = if (chain == Chain.ETH) lido.label else null
 
     private fun ethText(wei: BigInteger): String = BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()
 
-    /** Asks the pinned contract who it is and whether it will take [raw] right now. A wrong pin or a paused pool refuses here, before anything is sent. */
-    private fun verifiedLido(raw: BigInteger): BigInteger {
-        check(supportsStaking) { "Staking with Lido is available on Ethereum mainnet only" }
-        val symbol = Lido.decodeString(ethCallRaw(Lido.STETH, Lido.SYMBOL_CALL))
-        check(symbol == Lido.SYMBOL) { "The pinned Lido address did not answer as ${Lido.SYMBOL}. Nothing was sent." }
-        check(!Lido.decodeBool(ethCallRaw(Lido.STETH, Lido.IS_STAKING_PAUSED_CALL))) { "Lido staking is paused right now. Nothing was sent." }
-        val limit = Lido.decodeUint(ethCallRaw(Lido.STETH, Lido.STAKE_LIMIT_CALL))
-        check(limit >= raw) { "Lido accepts at most ${ethText(limit)} ETH right now. Try a smaller amount." }
-        return limit
+    private fun stakeCall(to: String, data: String): String {
+        val res = stakeWeb3.ethCall(
+            org.web3j.protocol.core.methods.request.Transaction.createEthCallTransaction(null, to, data),
+            DefaultBlockParameterName.LATEST
+        ).send()
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        return res.value ?: throw IllegalStateException("Empty answer from the contract")
     }
 
-    private fun ethBalanceWei(address: String): BigInteger {
-        val res = web3.ethGetBalance(address, DefaultBlockParameterName.LATEST).send()
+    private fun stakeGas(from: String, to: String, value: BigInteger, data: String): BigInteger {
+        val res = stakeWeb3.ethEstimateGas(Transaction.createFunctionCallTransaction(from, null, null, null, to, value, data)).send()
+        if (res.hasError()) throw IllegalStateException("Transaction would fail: ${res.error.message}")
+        return res.amountUsed.multiply(BigInteger.valueOf(13)).divide(BigInteger.TEN)
+    }
+
+    private fun stakeBalanceWei(address: String): BigInteger {
+        val res = stakeWeb3.ethGetBalance(address, DefaultBlockParameterName.LATEST).send()
         if (res.hasError()) throw IllegalStateException(res.error.message)
         return res.balance
     }
 
+    /** Asks the pinned contract who it is and whether it will take [raw] right now. A wrong pin or a paused pool refuses here, before anything is sent. */
+    private fun verifiedLido(raw: BigInteger): BigInteger {
+        check(supportsStaking) { "Staking with Lido is not available on ${chain.label}" }
+        val symbol = Lido.decodeString(stakeCall(lido.steth, Lido.SYMBOL_CALL))
+        check(symbol == Lido.SYMBOL) { "The pinned Lido address on ${lido.label} did not answer as ${Lido.SYMBOL}. Nothing was sent." }
+        check(!Lido.decodeBool(stakeCall(lido.steth, Lido.IS_STAKING_PAUSED_CALL))) { "Lido staking is paused right now. Nothing was sent." }
+        val limit = Lido.decodeUint(stakeCall(lido.steth, Lido.STAKE_LIMIT_CALL))
+        check(limit >= raw) { "Lido accepts at most ${ethText(limit)} ETH right now. Try a smaller amount." }
+        return limit
+    }
+
+    override suspend fun stakeEthBalance(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
+        if (!supportsStaking) null else BigDecimal(stakeBalanceWei(userAddress)).movePointLeft(18)
+    }
+
     override suspend fun quoteStake(userAddress: String, amount: BigDecimal): StakeQuote = withContext(Dispatchers.IO) {
-        check(supportsStaking) { "Staking with Lido is available on Ethereum mainnet only" }
+        check(supportsStaking) { "Staking with Lido is not available on ${chain.label}" }
         val raw = rawAmount(amount, 18)
         check(raw.signum() > 0) { "The amount must be more than zero" }
         val limit = verifiedLido(raw)
         val data = Lido.encodeSubmit()
-        Lido.verifyStake(Lido.STETH, raw, data, raw)?.let { throw IllegalStateException(it) }
-        val balance = ethBalanceWei(userAddress)
+        Lido.verifyStake(lido.steth, raw, data, raw, lido.steth)?.let { throw IllegalStateException(it) }
+        val balance = stakeBalanceWei(userAddress)
         // Too little ETH: still a preview (no gas estimate is possible then), but with a shortfall, so it can be looked at and never sent.
-        val short = if (balance < raw) "Not enough ETH on Ethereum mainnet: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH plus the network fee. Nothing can be sent yet." else null
-        val fee = if (short != null) null else gasForCall(userAddress, Lido.STETH, raw, data).multiply(web3.ethGasPrice().send().gasPrice) // fails here if Lido would refuse
+        val short = if (balance < raw) "Not enough ETH on ${lido.label}: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH plus the network fee. Nothing can be sent yet." else null
+        val fee = if (short != null) null else stakeGas(userAddress, lido.steth, raw, data).multiply(stakeWeb3.ethGasPrice().send().gasPrice) // fails here if Lido would refuse
         val shortfall = short ?: if (balance < raw + fee!!) "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee. Nothing can be sent yet." else null
         StakeQuote(
-            chain = chain, user = userAddress, contract = Lido.STETH, amount = amount, amountWei = raw,
-            outSymbol = Lido.SYMBOL, expectedOutWei = raw, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, stakeLimitWei = limit, shortfall = shortfall
+            chain = chain, user = userAddress, contract = lido.steth, amount = amount, amountWei = raw,
+            outSymbol = Lido.SYMBOL, expectedOutWei = raw, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, stakeLimitWei = limit, shortfall = shortfall,
+            networkName = lido.label, explorerTxUrl = lido.explorerTx
         )
     }
 
     private fun checkStakeQuote(user: String, quote: StakeQuote) {
-        check(supportsStaking && quote.chain == chain) { "The quote is not for Ethereum mainnet." }
+        check(supportsStaking && quote.chain == chain) { "The quote is not for this network." }
         check(quote.user.equals(user, ignoreCase = true)) { "The quote was made for a different address. Please request a new quote." }
-        check(quote.contract.equals(Lido.STETH, ignoreCase = true)) { "The quote names a contract this wallet has not pinned." }
+        check(quote.contract.equals(lido.steth, ignoreCase = true)) { "The quote names a contract this wallet has not pinned for ${lido.label}." }
     }
 
     override suspend fun dryRunStake(userAddress: String, quote: StakeQuote): String = withContext(Dispatchers.IO) {
@@ -556,29 +582,26 @@ class EthereumProvider(
         val raw = quote.amountWei
         val limit = verifiedLido(raw)
         val data = Lido.encodeSubmit()
-        Lido.verifyStake(Lido.STETH, raw, data, raw)?.let { throw IllegalStateException(it) }
-        val balance = ethBalanceWei(userAddress)
+        Lido.verifyStake(lido.steth, raw, data, raw, lido.steth)?.let { throw IllegalStateException(it) }
+        val balance = stakeBalanceWei(userAddress)
+        val head = "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Lido staking, ${lido.label} (chain id ${lido.chainId})\n" +
+            "To: ${lido.steth} (Lido and stETH contract, pinned; it reports its symbol as ${Lido.SYMBOL})\n" +
+            "Call: submit(address) with the zero address as referral, call data read back and compared with what this wallet builds\n" +
+            "Sends: ${ethText(raw)} ETH from your address $userAddress\n"
         if (balance < raw) {
-            return@withContext "DRY RUN (nothing was signed or sent)\n\n" +
-                "Route: Lido staking, Ethereum mainnet\n" +
-                "To: ${Lido.STETH} (Lido and stETH contract, pinned; it reports its symbol as ${Lido.SYMBOL})\n" +
-                "Call: submit(address) with the zero address as referral, read back and compared with what this wallet builds\n" +
-                "Sends: ${ethText(raw)} ETH from your address $userAddress\n" +
+            return@withContext head +
                 "Lido staking: not paused; it accepts up to ${ethText(limit)} ETH right now\n" +
-                "Your ETH balance: ${ethText(balance)} (NOT enough)\n" +
+                "Your ETH balance on ${lido.label}: ${ethText(balance)} (NOT enough)\n" +
                 "Simulation: skipped, because the balance is below the amount, so the network cannot estimate the call."
         }
-        val gas = gasForCall(userAddress, Lido.STETH, raw, data)
-        val fee = gas.multiply(web3.ethGasPrice().send().gasPrice)
-        "DRY RUN (nothing was signed or sent)\n\n" +
-            "Route: Lido staking, Ethereum mainnet\n" +
-            "To: ${Lido.STETH} (Lido and stETH contract, pinned; it reports its symbol as ${Lido.SYMBOL})\n" +
-            "Call: submit(address) with the zero address as referral, call data read back and compared with what this wallet builds\n" +
-            "Sends: ${ethText(raw)} ETH from your address $userAddress\n" +
+        val gas = stakeGas(userAddress, lido.steth, raw, data)
+        val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice)
+        head +
             "You receive: about ${ethText(quote.expectedOutWei)} ${Lido.SYMBOL}, minted to the address that sends the transaction (your own); the call has no recipient field\n" +
             "Lido staking: not paused; it accepts up to ${ethText(limit)} ETH right now\n" +
             "Network fee: about ${ethText(fee)} ETH (gas $gas)\n" +
-            "Your ETH balance: ${ethText(balance)}${if (balance >= raw + fee) "" else " (NOT enough for the amount plus the fee)"}\n" +
+            "Your ETH balance on ${lido.label}: ${ethText(balance)}${if (balance >= raw + fee) "" else " (NOT enough for the amount plus the fee)"}\n" +
             "Simulation (eth_estimateGas): would succeed\n" +
             "Not covered: ${Lido.SYMBOL} is not ETH. Getting ETH back means selling it on an exchange or using Lido's withdrawal queue, which this wallet does not do."
     }
@@ -590,18 +613,18 @@ class EthereumProvider(
         val raw = quote.amountWei
         verifiedLido(raw)
         val data = Lido.encodeSubmit()
-        Lido.verifyStake(Lido.STETH, raw, data, raw)?.let { throw IllegalStateException(it) }
-        val gas = gasForCall(user, Lido.STETH, raw, data)
-        val gasPrice = web3.ethGasPrice().send().gasPrice
-        check(ethBalanceWei(user) >= raw + gas.multiply(gasPrice)) { "Not enough ETH for the amount plus the network fee." }
-        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Lido.STETH, data, raw)
+        Lido.verifyStake(lido.steth, raw, data, raw, lido.steth)?.let { throw IllegalStateException(it) }
+        val gas = stakeGas(user, lido.steth, raw, data)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        check(stakeBalanceWei(user) >= raw + gas.multiply(gasPrice)) { "Not enough ETH on ${lido.label} for the amount plus the network fee." }
+        val res = RawTransactionManager(stakeWeb3, creds, lido.chainId).sendTransaction(gasPrice, gas, lido.steth, data, raw)
         if (res.hasError()) throw IllegalStateException(res.error.message)
         res.transactionHash
     }
 
     override suspend fun stakedBalance(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
         if (!supportsStaking) return@withContext null
-        BigDecimal(Lido.decodeUint(ethCallRaw(Lido.STETH, Lido.encodeBalanceOf(userAddress)))).movePointLeft(18)
+        BigDecimal(Lido.decodeUint(stakeCall(lido.steth, Lido.encodeBalanceOf(userAddress)))).movePointLeft(18)
     }
 
     // ---- Circle CCTP V2 (native USDC, burn here and claim there): the wallet builds the call itself, see [Cctp] ----

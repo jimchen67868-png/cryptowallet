@@ -1042,17 +1042,20 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
     var amount by remember { mutableStateOf("") }
-    val eth = vm.accounts.firstOrNull { it.chain == chain }?.balance
+    val mainnet = vm.network == Network.MAINNET
+    val netName = vm.providers.first { it.chain == chain }.stakeNetworkName ?: chain.label
     LaunchedEffect(chain) { vm.loadStaked(chain) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Stake ETH with Lido", style = MaterialTheme.typography.headlineSmall)
+        Text("Stake ETH with Lido ($netName)", style = MaterialTheme.typography.headlineSmall)
+        if (!mainnet) Text("TEST NETWORK: Lido's active testnet is Hoodi, so this screen uses your Hoodi balance, not your Sepolia one. Get free Hoodi ETH from a Hoodi faucet (ethereum.org lists some), sent to your Ethereum address. Test ETH has no value.")
         Text("You send ETH to Lido's contract and get stETH back at your own address. One stETH is worth about one ETH, and your stETH balance grows a little every day.")
         Text("Before you stake:", style = MaterialTheme.typography.titleSmall)
         Text("• stETH is not ETH. It can trade slightly below ETH, and a smart-contract bug at Lido could lose funds.")
-        Text("• This wallet does not do Lido withdrawals. To get ETH back, add the stETH token (contract ${com.example.wallet.chain.Lido.STETH}) and swap it, or use Lido's own withdrawal page. Swapping stETH has not been tested in this wallet.")
-        Text("• Capped at about $${AppConfig.MAINNET_TX_LIMIT_USD.toInt()} per transaction, fingerprint required. Try a dry run first.")
-        Text("Your ETH: ${eth?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your stETH: ${vm.stakedBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}")
+        if (mainnet) Text("• This wallet does not do Lido withdrawals. To get ETH back, add the stETH token (contract ${com.example.wallet.chain.Lido.STETH}) and swap it, or use Lido's own withdrawal page. Swapping stETH has not been tested in this wallet.")
+        else Text("• Test stETH (contract ${com.example.wallet.chain.Lido.HOODI_STETH}) has no value and this wallet cannot swap or withdraw it. The point of the test is to see the stake go through.")
+        if (mainnet) Text("• Capped at about $${AppConfig.MAINNET_TX_LIMIT_USD.toInt()} per transaction, fingerprint required. Try a dry run first.")
+        Text("Your ETH on $netName: ${vm.stakeEthBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your stETH: ${vm.stakedBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}")
         OutlinedTextField(
             value = amount, onValueChange = { amount = it },
             label = { Text("Amount (ETH)") },
@@ -1060,7 +1063,7 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
         )
-        val unitPrice = vm.priceOf(chain, null)
+        val unitPrice = if (mainnet) vm.priceOf(chain, null) else null
         val typed = com.example.wallet.data.AmountParser.parse(amount)
         if (unitPrice != null && typed != null && typed.signum() > 0) {
             Text("≈ ${formatUsd(typed.toDouble() * unitPrice)}", style = MaterialTheme.typography.bodySmall)
@@ -1073,10 +1076,10 @@ private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
         ) { Text("Review") }
 
         vm.pendingStake?.let { q ->
-            val usd = vm.priceOf(q.chain, null)?.let { " (≈ ${formatUsd(q.amount.toDouble() * it)})" }.orEmpty()
+            val usd = (if (mainnet) vm.priceOf(q.chain, null) else null)?.let { " (≈ ${formatUsd(q.amount.toDouble() * it)})" }.orEmpty()
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Confirm MAINNET staking", style = MaterialTheme.typography.titleMedium)
+                    Text(if (mainnet) "Confirm MAINNET staking" else "Confirm TESTNET staking (${q.networkName})", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Stake ${q.amount.stripTrailingZeros().toPlainString()} ETH$usd with Lido.\n\n" +
                             "To: ${q.contract}\n(Lido and stETH contract, pinned in this wallet)\n\n" +

@@ -71,4 +71,21 @@ class LidoTest {
         assertTrue(Lido.decodeBool("0x" + "0".repeat(63) + "1"))
         try { Lido.decodeBool("0x" + "0".repeat(63) + "2"); fail("accepted 2 as a boolean") } catch (e: IllegalArgumentException) { }
     }
+
+    @Test fun hoodiTestnetIsPinnedFromLidoDocs() {
+        assertEquals("0x3508A952176b3c15387C97BE809eaffB1982176a", Lido.HOODI_STETH)
+        assertEquals(560048L, Lido.HOODI.chainId)
+        assertTrue(Lido.HOODI.testnet)
+        assertFalse(Lido.MAINNET.testnet)
+        assertEquals(1L, Lido.MAINNET.chainId)
+        assertEquals(Lido.STETH, Lido.MAINNET.steth)
+        assertTrue(Lido.HOODI.explorerTx.startsWith("https://hoodi.etherscan.io/"))
+    }
+
+    @Test fun verifyUsesThePinnedContractOfTheNetwork() {
+        assertNull(Lido.verifyStake(Lido.HOODI_STETH, one, submit, one, Lido.HOODI_STETH))
+        // the mainnet contract is refused on the testnet and the Hoodi contract is refused on mainnet
+        assertNotNull(Lido.verifyStake(Lido.STETH, one, submit, one, Lido.HOODI_STETH))
+        assertNotNull(Lido.verifyStake(Lido.HOODI_STETH, one, submit, one))
+    }
 }
