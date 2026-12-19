@@ -5,10 +5,14 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google(); mavenCentral()
-        // The Reown (WalletConnect) installation page asks for JitPack. Limited to com.github.* groups so nothing else can come from there.
+        // The Reown (WalletConnect) installation page asks for JitPack: its WebSocket library (WalletConnect's fork of Scarlet, group
+        // com.walletconnect.Scarlet) is only published there. Limited to that group and com.github.*, so nothing else can come from JitPack.
         maven {
             url = uri("https://jitpack.io")
-            content { includeGroupByRegex("com\\.github\\..*") }
+            content {
+                includeGroup("com.walletconnect.Scarlet")
+                includeGroupByRegex("com\\.github\\..*")
+            }
         }
     }
 }
