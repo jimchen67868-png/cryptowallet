@@ -408,6 +408,9 @@ private fun LockedScreen(vm: WalletViewModel, activity: FragmentActivity) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text("Wallet locked", style = MaterialTheme.typography.headlineMedium)
+        if (com.example.wallet.walletconnect.WalletConnect.queue.isNotEmpty()) {
+            Text("An app is waiting for your approval. Unlock to review it.", style = MaterialTheme.typography.bodyMedium)
+        }
         Button(onClick = { vm.unlock(activity) }) { Text("Unlock") }
         TextButton(onClick = { confirmReset = true }) { Text("Can't unlock? Reset wallet") }
     }
@@ -628,6 +631,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("WalletConnect", style = MaterialTheme.typography.headlineSmall)
+        Text("Status: ${wc.status}", style = MaterialTheme.typography.bodySmall)
         Text("Apps you connect can see this wallet's addresses on ${vm.wcNetworkNames()}. They can ask for two things, and you approve each one with your fingerprint: a plain coin or token transfer (the recipient and amount are read from the request itself) and a readable text message to sign. Everything else is refused with a reason: token approvals, permits, swaps and other contract calls, typed data, raw transactions. Requests only reach you while this app is open; it locks when you leave it.")
         if (!wc.available) {
             Text(wc.status, color = MaterialTheme.colorScheme.error)
@@ -672,6 +676,15 @@ private fun ConnectScreen(vm: WalletViewModel) {
                     }
                 }
             }
+        }
+
+        Text("Activity log", style = MaterialTheme.typography.titleSmall)
+        Text("Every event the wallet sees from apps, newest at the bottom. If you tap Swap in an app and nothing appears here, the request never reached the wallet.", style = MaterialTheme.typography.bodySmall)
+        if (wc.log.isEmpty()) {
+            Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(wc.log.takeLast(15).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { clipboard.setText(AnnotatedString(wc.log.joinToString("\n"))) }) { Text("Copy log") }
         }
 
         Text("Connected apps", style = MaterialTheme.typography.titleSmall)

@@ -69,6 +69,16 @@ object WalletConnect {
     var queue by mutableStateOf<List<Raw>>(emptyList())
         private set
 
+    /** What the wallet has seen from WalletConnect, newest last (kept in memory only, no request contents): for finding out why nothing showed up. */
+    var log by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Adds a line to [log]. Never put request contents or keys in it. */
+    fun note(line: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        log = (log + "$time $line").takeLast(60)
+    }
+
     private var initializing = false
     /** A wc: link that arrived before the SDK finished starting. */
     private var pendingLink: String? = null
@@ -79,6 +89,7 @@ object WalletConnect {
         val projectId = BuildConfig.WALLETCONNECT_PROJECT_ID
         if (projectId.isBlank()) return
         initializing = true
+        note("starting WalletConnect")
         try {
             val meta = Core.Model.AppMetaData(
                 name = "CryptoWallet",
@@ -105,6 +116,7 @@ object WalletConnect {
                     available = true
                     initializing = false
                     status = "Ready."
+                    note("ready")
                     refreshSessions()
                     pendingLink?.let { link -> pendingLink = null; pair(link) }
                 }
@@ -121,6 +133,7 @@ object WalletConnect {
     private val delegate = object : WalletKit.WalletDelegate {
         override fun onSessionProposal(sessionProposal: Wallet.Model.SessionProposal, verifyContext: Wallet.Model.VerifyContext) {
             val validation = verifyContext.validation.name
+            note("connection request from ${sessionProposal.name} (origin check: $validation)")
             val chains = (sessionProposal.requiredNamespaces.values + sessionProposal.optionalNamespaces.values)
                 .flatMap { it.chains.orEmpty() }.distinct()
             proposal = Proposal(
@@ -139,6 +152,7 @@ object WalletConnect {
             val session = runCatching { WalletKit.getListOfActiveSessions().firstOrNull { it.topic == sessionRequest.topic } }.getOrNull()
             val app = session?.metaData?.name ?: "an app"
             val validation = verifyContext.validation.name
+            note("request $method from $app on ${sessionRequest.chainId} (origin check: $validation)")
             when {
                 WcPolicy.isWarning(validation) ->
                     answerError(
@@ -151,6 +165,7 @@ object WalletConnect {
                         details = details(method, sessionRequest.chainId, sessionRequest.request.params)
                     )
                 else -> {
+                    note("queued: waits for you to unlock and approve")
                     queue = queue + Raw(
                         topic = sessionRequest.topic,
                         id = sessionRequest.request.id,
@@ -166,18 +181,19 @@ object WalletConnect {
             }
         }
 
-        override fun onSessionDelete(sessionDelete: Wallet.Model.SessionDelete) { refreshSessions() }
+        override fun onSessionDelete(sessionDelete: Wallet.Model.SessionDelete) { note("an app disconnected"); refreshSessions() }
         override fun onSessionExtend(session: Wallet.Model.Session) { refreshSessions() }
         override fun onSessionSettleResponse(settleSessionResponse: Wallet.Model.SettledSessionResponse) { refreshSessions() }
         override fun onSessionUpdateResponse(sessionUpdateResponse: Wallet.Model.SessionUpdateResponse) { }
         override fun onProposalExpired(proposal: Wallet.Model.ExpiredProposal) { this@WalletConnect.proposal = null }
-        override fun onRequestExpired(request: Wallet.Model.ExpiredRequest) { }
-        override fun onConnectionStateChange(state: Wallet.Model.ConnectionState) { }
-        override fun onError(error: Wallet.Model.Error) { notice = "WalletConnect error: ${error.throwable.message}" }
+        override fun onRequestExpired(request: Wallet.Model.ExpiredRequest) { note("a request expired before it was answered") }
+        override fun onConnectionStateChange(state: Wallet.Model.ConnectionState) { note("connection to the relay: $state") }
+        override fun onError(error: Wallet.Model.Error) { note("error: ${error.throwable.message}"); notice = "WalletConnect error: ${error.throwable.message}" }
     }
 
     /** Pairs with the app behind a `wc:` link it shows as text or QR code. The app's proposal then arrives in the delegate. */
     fun pair(uri: String) {
+        note("pairing link received")
         if (!available && initializing) { pendingLink = uri; return }
         if (!available) { notice = status; return }
         if (!WcPolicy.looksLikePairingLink(uri)) { notice = "That is not a WalletConnect link. It starts with wc:"; return }
@@ -246,6 +262,7 @@ object WalletConnect {
         this.notice = notice
         this.refusal = notice
         this.refusalDetails = details
+        note("refused: $notice")
         sendResponse(topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = id, code = code, message = message))
     }
 
@@ -265,6 +282,7 @@ object WalletConnect {
 
     /** The user said no. */
     fun rejectRequest(raw: Raw) {
+        note("you rejected ${raw.method} from ${raw.app}")
         queue = queue.filter { it !== raw }
         notice = "Rejected a ${raw.method} request from ${raw.app}."
         sendResponse(raw.topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = raw.id, code = WcPolicy.REJECT_CODE, message = "Rejected by the user"))
@@ -272,12 +290,14 @@ object WalletConnect {
 
     /** The request was carried out; [result] is the signature or the transaction hash. */
     fun respondResult(raw: Raw, result: String) {
+        note("approved ${raw.method} from ${raw.app}")
         queue = queue.filter { it !== raw }
         sendResponse(raw.topic, Wallet.Model.JsonRpcResponse.JsonRpcResult(id = raw.id, result = result))
     }
 
     /** The request was accepted but could not be carried out (not enough funds, network error). */
     fun respondFailure(raw: Raw, message: String) {
+        note("${raw.method} from ${raw.app} failed: $message")
         queue = queue.filter { it !== raw }
         sendResponse(raw.topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = raw.id, code = -32603, message = message))
     }
@@ -285,7 +305,7 @@ object WalletConnect {
     /** Requests older than the apps wait for (five minutes) are dropped. */
     fun dropStale(nowMs: Long = System.currentTimeMillis()) {
         val fresh = queue.filter { nowMs - it.receivedAtMs < 5 * 60_000L }
-        if (fresh.size != queue.size) queue = fresh
+        if (fresh.size != queue.size) { note("dropped ${queue.size - fresh.size} request(s) that waited more than five minutes"); queue = fresh }
     }
 
     /** Asks for the connection to be kept longer. */
