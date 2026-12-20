@@ -16,10 +16,11 @@ import java.math.BigInteger
  * output is above zero; the deadline is not past and not more than a day away. What it does not guarantee: the price. The minimum output is the app's own
  * slippage choice, so the caller shows it and, where it has market prices, compares it with the value sent.
  *
- * A second form is verified the same way: a single-pool Uniswap v4 swap of the native coin (command V4_SWAP with the actions SWAP_EXACT_IN, SETTLE, TAKE),
- * for a pool without a hook contract, paid out to the user's address. Hook contracts can change what a swap does, so any pool with a hook is refused.
+ * Two more forms are verified the same way, both a single-pool Uniswap v4 swap (command V4_SWAP with the actions SWAP_EXACT_IN, SETTLE, TAKE) for a pool
+ * without a hook contract, paid out to the user's address: one swaps the native coin directly, the other first wraps it (WRAP_ETH, then V4_SWAP of the
+ * wrapped coin). Hook contracts can change what a swap does, so any pool with a hook is refused.
  *
- * Source of the layouts: two real requests captured from Uniswap's app on Sepolia (2026-12-20), one for each form. Router addresses: the Universal Router 2.1.2 release notes
+ * Source of the layouts: three real requests captured from Uniswap's app on Sepolia (2026-12-20 and 2026-12-21), one for each form. Router addresses: the Universal Router 2.1.2 release notes
  * (github.com/Uniswap/universal-router, the 2.1 line has no ABI changes between 2.1.1 and 2.1.2). Only Sepolia has been captured; the other networks use the
  * same router version, and a different form from the app is simply refused.
  */
@@ -62,6 +63,7 @@ object WcUniswap {
     private val FEE_TIERS = setOf(100, 500, 3000, 10000)
     private const val MAX_HOPS = 3
     private const val V4_COMMAND = "10"
+    private const val V4_WRAPPED_COMMANDS = "0b10" // WRAP_ETH, then V4_SWAP of the wrapped coin
     /** Pool fee (hundredths of a basis point) to tick spacing for the usual Uniswap v4 pools. Other combinations are refused. */
     private val V4_POOLS = mapOf(100 to 1, 500 to 10, 3000 to 60, 10000 to 200)
     private const val ONE_DAY_SEC = 24 * 60 * 60L
@@ -81,31 +83,45 @@ object WcUniswap {
     private fun suffixOk(suffix: String): Boolean =
         suffix.isEmpty() || (suffix.length % 2 == 0 && suffix.length / 2 <= MAX_SUFFIX_BYTES && suffix.startsWith(SUFFIX_MARKER))
 
-    /** The single-pool v4 swap of the native coin: V4_SWAP with the actions SWAP_EXACT_IN (one path hop), SETTLE (native), TAKE (the token, to the recipient). */
-    private fun encodeV4(deadline: BigInteger, amountIn: BigInteger, amountOutMin: BigInteger, tokenOut: BigInteger, fee: Int, tickSpacing: Int, recipient: BigInteger): String {
-        val p0 = w(0x20L) + w(0L) + w(0xa0L) + w(0x1a0L) + w(amountIn) + w(amountOutMin) +   // ExactInputParams: currencyIn = native, offsets, amounts
+    /**
+     * The single-pool v4 swap: V4_SWAP with the actions SWAP_EXACT_IN (one path hop), SETTLE, TAKE (the token, to the recipient). With [wrappedNative] null the
+     * swap pays in the native coin directly (one command); otherwise the router first wraps the ETH (WRAP_ETH, a second input) and the swap pays in the
+     * wrapped coin from the router's own balance (payerIsUser = false).
+     */
+    private fun encodeV4(
+        deadline: BigInteger, amountIn: BigInteger, amountOutMin: BigInteger, tokenOut: BigInteger, fee: Int, tickSpacing: Int, recipient: BigInteger,
+        wrappedNative: BigInteger?
+    ): String {
+        val wrapped = wrappedNative != null
+        val currencyIn = wrappedNative ?: BigInteger.ZERO
+        val p0 = w(0x20L) + w(currencyIn) + w(0xa0L) + w(0x1a0L) + w(amountIn) + w(amountOutMin) +   // ExactInputParams: currencyIn, offsets, amounts
             w(1L) + w(0x20L) + w(tokenOut) + w(fee.toLong()) + w(tickSpacing.toLong()) +     // one PathKey: the token out, fee, tick spacing,
             w(0L) + w(0xa0L) + w(0L) +                                                        //   hooks = none, hook data = empty
             w(0L)                                                                             // maxHopSlippage = []
-        val p1 = w(0L) + w(0L) + w(1L)                                                       // SETTLE(native, open delta, payer is user)
+        val p1 = w(currencyIn) + w(0L) + w(if (wrapped) 0L else 1L)                          // SETTLE(currency in, open delta, payer is the user or the router)
         val p2 = w(tokenOut) + w(recipient) + w(0L)                                          // TAKE(token, recipient, open delta)
         val input0 = w(0x40L) + w(0x80L) + w(3L) + "070b0e" + "0".repeat(58) +
             w(3L) + w(0x60L) + w(0x260L) + w(0x2e0L) +
             w(0x1e0L) + p0 + w(0x60L) + p1 + w(0x60L) + p2
-        return w(0x60L) + w(0xa0L) + w(deadline) + w(1L) + V4_COMMAND + "0".repeat(62) + w(1L) + w(0x20L) + w(0x400L) + input0
+        if (!wrapped) return w(0x60L) + w(0xa0L) + w(deadline) + w(1L) + V4_COMMAND + "0".repeat(62) + w(1L) + w(0x20L) + w(0x400L) + input0
+        return w(0x60L) + w(0xa0L) + w(deadline) + w(2L) + V4_WRAPPED_COMMANDS + "0".repeat(60) +
+            w(2L) + w(0x40L) + w(0xa0L) +
+            w(0x40L) + w(ADDRESS_THIS) + w(amountIn) +                                           // WRAP_ETH(recipient = router, amount)
+            w(0x400L) + input0
     }
 
-    private fun verifyV4(router: Router, user: String, valueWei: BigInteger, b: String, nowSec: Long): Result {
+    private fun verifyV4(router: Router, user: String, valueWei: BigInteger, b: String, nowSec: Long, wrapped: Boolean): Result {
         fun word(i: Int): BigInteger? = if (b.length >= 64 * (i + 1)) BigInteger(b.substring(64 * i, 64 * i + 64), 16) else null
         val unreadable = refuse("The v4 swap call is not in the form this wallet can verify.")
         val deadline = word(2) ?: return unreadable
-        val amountIn = word(21) ?: return unreadable
-        val amountOutMin = word(22) ?: return unreadable
-        val tokenOut = word(25) ?: return unreadable
-        val feeWord = word(26) ?: return unreadable
-        val tickWord = word(27) ?: return unreadable
-        val hooks = word(28) ?: return unreadable
-        val recipient = word(38) ?: return unreadable
+        val s = if (wrapped) 4 else 0 // the WRAP_ETH input shifts everything after it by four words
+        val amountIn = word(21 + s) ?: return unreadable
+        val amountOutMin = word(22 + s) ?: return unreadable
+        val tokenOut = word(25 + s) ?: return unreadable
+        val feeWord = word(26 + s) ?: return unreadable
+        val tickWord = word(27 + s) ?: return unreadable
+        val hooks = word(28 + s) ?: return unreadable
+        val recipient = word(38 + s) ?: return unreadable
 
         val userValue = try { BigInteger(user.removePrefix("0x"), 16) } catch (e: NumberFormatException) { return refuse("Your address is not readable.") }
         if (hooks.signum() != 0) return refuse("The pool uses a hook contract, which can change what a swap does. This wallet does not accept pools with hooks.")
@@ -122,13 +138,15 @@ object WcUniswap {
         if (deadlineSec < nowSec) return refuse("The swap's deadline has already passed.")
         if (deadlineSec > nowSec + ONE_DAY_SEC) return refuse("The swap's deadline is more than a day away.")
 
-        val expected = encodeV4(deadline, valueWei, amountOutMin, tokenOut, fee, tick, recipient)
+        val wrappedValue = if (wrapped) BigInteger(router.wrappedNative.removePrefix("0x"), 16) else null
+        if (wrappedValue != null && tokenOut == wrappedValue) return refuse("The swap ends in the wrapped coin it starts from.")
+        val expected = encodeV4(deadline, valueWei, amountOutMin, tokenOut, fee, tick, recipient, wrappedValue)
         if (!b.startsWith(expected)) return refuse("The call is not the plain single-pool v4 swap form this wallet verifies (other actions, hops or inputs are present).")
         if (!suffixOk(b.substring(expected.length))) return refuse("The call has extra bytes after the swap that this wallet does not recognise.")
         val out = "0x" + tokenOut.toString(16).padStart(40, '0')
         return Result.Ok(
             Swap(
-                router = router.address, amountInWei = valueWei, tokenOut = out, path = listOf("0x" + "0".repeat(40), out), fees = listOf(fee),
+                router = router.address, amountInWei = valueWei, tokenOut = out, path = listOf(if (wrapped) router.wrappedNative.lowercase() else "0x" + "0".repeat(40), out), fees = listOf(fee),
                 amountOutMin = amountOutMin, deadlineSec = deadlineSec, canonicalData = "0x$SELECTOR$expected", poolVersion = 4
             )
         )
@@ -172,9 +190,10 @@ object WcUniswap {
             val n = cmdLenWord.toInt()
             if (b.length >= 64 * 4 + 2 * n) {
                 val cmds = b.substring(64 * 4, 64 * 4 + 2 * n)
-                if (cmds == V4_COMMAND) return verifyV4(router, user, valueWei, b, nowSec)
+                if (cmds == V4_COMMAND) return verifyV4(router, user, valueWei, b, nowSec, wrapped = false)
+                if (cmds == V4_WRAPPED_COMMANDS) return verifyV4(router, user, valueWei, b, nowSec, wrapped = true)
                 if (cmds != "0b00") {
-                    return refuse("This swap uses the commands ${describeCommands(cmds)}. This wallet verifies only (1) WRAP_ETH followed by V3_SWAP_EXACT_IN (ETH for a token through one to $MAX_HOPS Uniswap v3 pools) and (2) a single-pool Uniswap v4 swap of ETH; other routes, such as v2 pools or several v4 hops, are refused.")
+                    return refuse("This swap uses the commands ${describeCommands(cmds)}. This wallet verifies only (1) WRAP_ETH followed by V3_SWAP_EXACT_IN (ETH for a token through one to $MAX_HOPS Uniswap v3 pools) and (2) a single-pool Uniswap v4 swap of ETH, with or without a WRAP_ETH first; other routes, such as v2 pools or several v4 hops, are refused.")
                 }
             }
         }

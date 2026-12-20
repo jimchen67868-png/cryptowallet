@@ -98,9 +98,9 @@ class WcUniswapTest {
     }
 
     @Test fun otherRoutesAreNamedInTheRefusal() {
-        val v4 = captured.replace("0b00" + "0".repeat(60), "0b10" + "0".repeat(60))
-        val why = refused(verify(data = v4))
-        assertTrue(why, why.contains("WRAP_ETH, V4_SWAP"))
+        val unwrapFirst = captured.replace("0b00" + "0".repeat(60), "0b0c" + "0".repeat(60))
+        val why = refused(verify(data = unwrapFirst))
+        assertTrue(why, why.contains("WRAP_ETH, UNWRAP_WETH"))
         val v2 = captured.replace("0b00" + "0".repeat(60), "0b08" + "0".repeat(60))
         assertTrue(refused(verify(data = v2)).contains("V2_SWAP_EXACT_IN"))
         val three = captured.replace("0000000000000000000000000000000000000000000000000000000000000002" + "0b00" + "0".repeat(60),
