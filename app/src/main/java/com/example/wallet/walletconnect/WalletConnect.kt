@@ -53,6 +53,12 @@ object WalletConnect {
     /** The last thing worth telling the user (a refused request, an error). */
     var notice by mutableStateOf<String?>(null)
 
+    /** The last refused request with its reason, shown as a pop-up so a refusal is never silent (an app just sits there otherwise). */
+    var refusal by mutableStateOf<String?>(null)
+        private set
+
+    fun clearRefusal() { refusal = null }
+
     /** Requests waiting for the wallet to be unlocked and for the user's decision, oldest first. */
     var queue by mutableStateOf<List<Raw>>(emptyList())
         private set
@@ -224,6 +230,7 @@ object WalletConnect {
     /** Answers a request with an error and tells the user why. */
     private fun answerError(topic: String, id: Long, notice: String, code: Int = WcPolicy.REJECT_CODE, message: String = WcPolicy.REJECT_MESSAGE) {
         this.notice = notice
+        this.refusal = notice
         sendResponse(topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = id, code = code, message = message))
     }
 

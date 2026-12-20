@@ -107,6 +107,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
             LaunchedEffect(wcProposal != null, vm.screen) { if (wcProposal != null && vm.screen == Screen.Home) vm.goTo(Screen.Connect) }
             LaunchedEffect(com.example.wallet.walletconnect.WalletConnect.queue.size, vm.screen, vm.wcPrepared) { vm.wcPump() }
             WcRequestDialog(vm, activity)
+            WcRefusalDialog()
             ArrivalSwapDialog(vm, activity)
             BackupFileDialogs(vm, activity)
             CrashDialog()
@@ -579,6 +580,26 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             onDismiss = { addTokenFor = null }
         )
     }
+}
+
+/** Tells the user that a request from a connected app was refused and why, so a refusal is never a silent nothing. */
+@Composable
+private fun WcRefusalDialog() {
+    val wc = com.example.wallet.walletconnect.WalletConnect
+    val text = wc.refusal ?: return
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = wc::clearRefusal,
+        title = { Text("Request refused") },
+        text = {
+            Text(
+                text + "\n\nNothing was signed or sent. The app was told why.",
+                modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall
+            )
+        },
+        confirmButton = { TextButton(onClick = wc::clearRefusal) { Text("OK") } },
+        dismissButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copy") } }
+    )
 }
 
 /** The request an app sent, shown in full once it has been decoded and verified; nothing is signed until the user approves with a fingerprint. */
