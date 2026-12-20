@@ -142,6 +142,13 @@ interface ChainProvider {
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 
+    /** A token this wallet already knows on this network (built in or added by the user), by contract address; null if unknown. */
+    fun tokenInfo(address: String): com.example.wallet.data.TokenInfo? = null
+
+    /** personal_sign (EIP-191) with this network's account key: returns 0x + r + s + v. */
+    suspend fun signPersonalMessage(seed: ByteArray, message: ByteArray): String =
+        throw UnsupportedOperationException("Message signing is not available for ${chain.label}")
+
     /** The EVM chain id (1, 8453, ...) if this is an EVM network, else null. Used to tell WalletConnect apps which networks this wallet offers. */
     val evmChainId: Long? get() = null
 

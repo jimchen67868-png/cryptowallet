@@ -493,6 +493,11 @@ ROUTE=$(jq -r '.routes[0].routeId' swapkit-quote.json)
 curl -s -X POST -H "X-App-Token: $KTOKEN" -H "Content-Type: application/json" "$KPROXY/v3/swap" -d '{"routeId":"'$ROUTE'","sourceAddress":"'$ME'","destinationAddress":"'$ME'","disableBalanceCheck":true,"includeAttestation":true}' | tee swapkit-swap.json | jq .
 ```
 
-## WalletConnect (connect only)
+## WalletConnect
 
-Reown WalletKit (`com.reown:walletkit`, via `com.reown:android-bom`). An app can pair with a `wc:` link (pasted; there is no QR scanner), see the wallet's EVM addresses on the active network set, and stay connected. EVERY signing or sending request is refused (`walletconnect/WcPolicy.kt`); nothing in this build signs for apps. Sign-in (SIWE) requests are not handled (this SDK version has no callback for them). Off unless the build has the GitHub Actions **Variable** `WALLETCONNECT_PROJECT_ID` (a public identifier from Reown Cloud, not a secret). Needs Kotlin 2.x (the SDK is built with 2.2). Not tested live.
+Reown WalletKit (`com.reown:walletkit`, via `com.reown:android-bom`). An app pairs with a `wc:` link (pasted, or opened from a browser: the app is registered for `wc:` links; there is no QR scanner), sees the wallet's EVM addresses on the active network set, and can ask for two things, each approved by the user with a fingerprint and shown in full first:
+
+- `eth_sendTransaction`: only a plain coin transfer or an ERC-20 `transfer(address,uint256)` of a token already in the wallet. Recipient and amount are read from the request itself (`walletconnect/WcTx.kt`); the wallet builds and signs its OWN transaction from them (gas and nonce fields from the app are ignored) through the same send code as the Send screen.
+- `personal_sign`: only readable UTF-8 text (no binary, no hashes, no control characters, up to 8 KB), EIP-191.
+
+Everything else is refused with a reason that is also sent to the app: token approvals and permits, `transferFrom`, NFT approvals, swaps and every other contract call, typed data (`eth_signTypedData*`), `eth_sign`, `eth_signTransaction`, raw transactions, contract creation, EIP-7702 authorizations, and requests whose origin check says INVALID. Only `personal_sign` and `eth_sendTransaction` are announced to apps. Requests arrive only while the app is open (it locks when it leaves the foreground, wiping the seed); a request that arrives while locked waits up to five minutes. Sign-in (SIWE) requests are not handled (this SDK version has no callback for them). Off unless the build has the GitHub Actions **Variable** `WALLETCONNECT_PROJECT_ID` (a public identifier from Reown Cloud, not a secret). Needs Kotlin 2.x, AGP 8.9.1+ and compileSdk 36 (the SDK pulls in newer AndroidX). Not tested against real apps.

@@ -518,6 +518,13 @@ class EthereumProvider(
 
     override val supportsStaking: Boolean get() = chain == Chain.ETH
     override val evmChainId: Long? get() = chainId
+
+    override fun tokenInfo(address: String): TokenInfo? =
+        (tokenStore.list(chain) + knownTokens).firstOrNull { it.address.equals(address, ignoreCase = true) }
+
+    override suspend fun signPersonalMessage(seed: ByteArray, message: ByteArray): String = withContext(Dispatchers.IO) {
+        com.example.wallet.walletconnect.WcSign.personalSign(credentials(seed).ecKeyPair, message)
+    }
     override val stakeNetworkName: String? get() = if (chain == Chain.ETH) lido.label else null
 
     private fun ethText(wei: BigInteger): String = BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()

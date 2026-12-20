@@ -3,24 +3,24 @@ package com.example.wallet.walletconnect
 /**
  * What this wallet tells WalletConnect apps, and how it answers them. Plain Kotlin on purpose (no SDK types), so it is unit-tested.
  *
- * Stage 1 is CONNECT ONLY: an app can pair, see this wallet's EVM addresses on the networks listed and stay connected, but every request to sign or
- * send is refused. Nothing in this build signs for an app. The usual methods are still announced, because many apps list them as required and could
- * not connect otherwise; the refusal tells the app (and the user) why.
+ * What an app may ask for: personal_sign (readable text only) and eth_sendTransaction (a plain coin transfer or an ERC-20 transfer of a token already in the
+ * wallet, nothing else), each decoded by [WcTx] and each approved by the user with a fingerprint. Everything else is refused with a reason: typed data
+ * (permits and orders), eth_sign, eth_signTransaction, raw transactions, approvals and every other contract call.
  */
 object WcPolicy {
-    /** Methods announced to apps so they can connect. Every one of them is answered with [REJECT_MESSAGE]. */
-    val METHODS = listOf("personal_sign", "eth_sendTransaction", "eth_signTypedData", "eth_signTypedData_v4")
+    /** The only methods announced to apps, and the only ones ever queued for approval. Anything else is refused at once. */
+    val METHODS = listOf("personal_sign", "eth_sendTransaction")
     val EVENTS = listOf("chainChanged", "accountsChanged")
 
     /** EIP-1193 "user rejected the request". */
     const val REJECT_CODE = 4001
-    const val REJECT_MESSAGE = "This wallet is connect-only for now: it does not sign or send anything for apps."
+    const val REJECT_MESSAGE = "This wallet does not support this request. It only signs plain coin and token transfers and readable text messages, each approved on the phone."
 
     fun chain(chainId: Long): String = "eip155:$chainId"
     fun account(chainId: Long, address: String): String = "eip155:$chainId:$address"
 
     fun refusedNotice(method: String, app: String?): String =
-        "Refused a $method request from ${app?.takeIf { it.isNotBlank() } ?: "an app"}: this wallet is connect-only and does not sign for apps yet."
+        "Refused a $method request from ${app?.takeIf { it.isNotBlank() } ?: "an app"}: this wallet only signs plain coin and token transfers and readable text messages."
 
     /** How much to trust the origin check, in words for the connection screen. */
     fun verificationText(validation: String): String = when (validation.uppercase()) {

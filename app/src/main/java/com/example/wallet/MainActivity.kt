@@ -1,5 +1,6 @@
 package com.example.wallet
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -38,11 +39,27 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // Block screenshots, screen recording and the recents thumbnail.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        if (savedInstanceState == null) handleWalletConnectLink(intent)
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) { WalletRoot(vm, this) }
             }
         }
+    }
+
+    // A wc: link opened from a browser or another app starts pairing; the app's connection request then shows on the WalletConnect page after unlocking.
+    private fun handleWalletConnectLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "wc") {
+            com.example.wallet.walletconnect.WalletConnect.pair(uri.toString())
+            intent?.data = null // handle each link once
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWalletConnectLink(intent)
     }
 
     override fun onStop() {

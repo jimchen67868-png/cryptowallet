@@ -22,6 +22,10 @@ import com.example.wallet.chain.ChainProvider
 import com.example.wallet.chain.BridgeQuote
 import com.example.wallet.chain.StakeQuote
 import com.example.wallet.chain.UnstakeQuote
+import com.example.wallet.walletconnect.WalletConnect
+import com.example.wallet.walletconnect.WcAction
+import com.example.wallet.walletconnect.WcPrepared
+import com.example.wallet.walletconnect.WcTx
 import com.example.wallet.chain.WithdrawalInfo
 import com.example.wallet.chain.SwapAsset
 import com.example.wallet.chain.SwapGuard
@@ -678,6 +682,7 @@ class WalletViewModel(
         pendingStake = null
         pendingUnstake = null
         pendingClaim = null
+        wcPrepared = null // the request stays queued and comes back after the next unlock
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -725,6 +730,7 @@ class WalletViewModel(
         pendingStake = null
         pendingUnstake = null
         pendingClaim = null
+        wcPrepared = null // the request stays queued and comes back after the next unlock
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -1229,6 +1235,116 @@ class WalletViewModel(
         val id = p.evmChainId ?: return@mapNotNull null
         val addr = accounts.firstOrNull { it.chain == p.chain }?.address ?: return@mapNotNull null
         id to addr
+    }
+
+    /** The request the user is being asked about: decoded and verified, waiting for Approve or Reject. */
+    var wcPrepared by mutableStateOf<WcPrepared?>(null)
+        private set
+    private var wcBusy = false
+
+    /**
+     * Takes the oldest queued app request, decodes it against this wallet's own address and either refuses it (with the reason, to the app and the user)
+     * or shows it for approval. Runs when the wallet is unlocked; requests that arrive while it is locked wait.
+     */
+    fun wcPump() {
+        if (seed == null || wcPrepared != null || wcBusy) return
+        WalletConnect.dropStale()
+        val raw = WalletConnect.queue.firstOrNull() ?: return
+        wcBusy = true
+        viewModelScope.launch(guard) {
+            val (prepared, refusal) = try { wcPrepare(raw) } catch (t: Throwable) { null to (t.message ?: "The request could not be read") } finally { wcBusy = false }
+            if (prepared != null) wcPrepared = prepared
+            else { WalletConnect.refuse(raw, refusal ?: "The request could not be verified"); wcPump() }
+        }
+    }
+
+    private fun fmt(v: BigDecimal): String = v.stripTrailingZeros().toPlainString()
+
+    private suspend fun wcPrepare(raw: WalletConnect.Raw): Pair<WcPrepared?, String?> {
+        val caip = raw.chain ?: return null to "The request does not say which network it is for."
+        val chainId = (if (caip.startsWith("eip155:")) caip.removePrefix("eip155:").toLongOrNull() else null)
+            ?: return null to "The request is for a network this wallet does not know ($caip)."
+        val provider = providers.firstOrNull { it.evmChainId == chainId }
+            ?: return null to "Network $caip is not available in the network set you are using now (${if (isTestnet) "testnet" else "mainnet"})."
+        val acc = accounts.firstOrNull { it.chain == provider.chain } ?: return null to "This wallet has no account on ${provider.chain.label}."
+        val net = provider.chain.label
+        val head = "From: ${raw.app}${if (raw.url.isNotBlank()) "\n${raw.url}" else ""}\n${raw.verification}\nNetwork: $net\nYour address: ${acc.address}\n\n"
+
+        when (raw.method) {
+            "personal_sign" -> when (val d = WcTx.decodePersonalSign(raw.params, acc.address)) {
+                is WcTx.SignDecoded.Refused -> return null to d.reason
+                is WcTx.SignDecoded.Text -> return WcPrepared(
+                    raw, provider.chain, "Sign a message",
+                    head + "The app asks you to sign this text. No funds move, but a signature can prove you agreed to something, so only sign what you understand and expect.\n\n--- message ---\n${d.text}\n--- end ---",
+                    WcAction.SignText(d.bytes)
+                ) to null
+            }
+            "eth_sendTransaction" -> when (val d = WcTx.decodeSendTransaction(raw.params, acc.address, chainId)) {
+                is WcTx.Decoded.Refused -> return null to d.reason
+                is WcTx.Decoded.Native -> {
+                    val amount = BigDecimal(d.valueWei).movePointLeft(18)
+                    val fee = runCatching { provider.estimateFee(acc.address, d.to, amount) }.getOrNull()
+                    return WcPrepared(
+                        raw, provider.chain, "Send ${fmt(amount)} ${provider.chain.symbol}",
+                        head + "Send ${fmt(amount)} ${provider.chain.symbol} to:\n${d.to}\n\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the request itself; the wallet builds the transaction from them.",
+                        WcAction.SendNative(d.to, amount)
+                    ) to null
+                }
+                is WcTx.Decoded.Erc20Transfer -> {
+                    val info = provider.tokenInfo(d.token)
+                        ?: return null to "The token contract ${d.token} is not in your wallet. Add the token first (Add token on the $net card), then ask again."
+                    val amount = BigDecimal(d.amount).movePointLeft(info.decimals)
+                    val token = com.example.wallet.chain.TokenBalance(id = info.address, symbol = info.symbol, balance = BigDecimal.ZERO, decimals = info.decimals)
+                    val fee = runCatching { provider.estimateTokenFee(acc.address, token, d.to, amount) }.getOrNull()
+                    return WcPrepared(
+                        raw, provider.chain, "Send ${fmt(amount)} ${info.symbol}",
+                        head + "Send ${fmt(amount)} ${info.symbol} to:\n${d.to}\n\nToken contract: ${info.address}\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the token call itself; the wallet builds the transfer from them.",
+                        WcAction.SendToken(token, d.to, amount)
+                    ) to null
+                }
+            }
+        }
+        return null to "This wallet does not support the method ${raw.method}."
+    }
+
+    fun wcApprove(activity: FragmentActivity) {
+        val p = wcPrepared ?: return
+        val provider = providers.firstOrNull { it.chain == p.chain } ?: return
+        val s = seed?.copyOf() ?: return
+        wcPrepared = null
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Approve: ${p.title}")) {
+                s.fill(0)
+                message = "Authentication cancelled. Nothing was signed or sent."
+                wcPrepared = p // still waiting: the user can retry or reject
+                return@launch
+            }
+            sending = true
+            val r = runCatching {
+                when (val a = p.action) {
+                    is WcAction.SendNative -> provider.send(s, a.to, a.amount)
+                    is WcAction.SendToken -> provider.sendToken(s, a.token, a.to, a.amount)
+                    is WcAction.SignText -> provider.signPersonalMessage(s, a.bytes)
+                }
+            }
+            s.fill(0)
+            sending = false
+            r.onSuccess { result ->
+                WalletConnect.respondResult(p.raw, result)
+                message = if (p.action is WcAction.SignText) "Message signed for ${p.raw.app}."
+                else "Sent for ${p.raw.app}. Tx: $result"
+                refreshBalances()
+            }.onFailure { e ->
+                WalletConnect.respondFailure(p.raw, e.message ?: "The request failed")
+                message = "The request from ${p.raw.app} failed: ${e.message}"
+            }
+        }
+    }
+
+    fun wcReject() {
+        val p = wcPrepared ?: return
+        wcPrepared = null
+        WalletConnect.rejectRequest(p.raw)
     }
 
     fun wcNetworkNames(): String = providers.filter { it.evmChainId != null }.joinToString(", ") { it.chain.label }

@@ -102,6 +102,11 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 Screen.Connect -> ConnectScreen(vm)
                 Screen.MainnetWarning -> MainnetWarningScreen(vm)
             }
+            // a connection request that arrives while the user is on Home opens the WalletConnect page; signing requests are pumped once unlocked
+            val wcProposal = com.example.wallet.walletconnect.WalletConnect.proposal
+            LaunchedEffect(wcProposal != null, vm.screen) { if (wcProposal != null && vm.screen == Screen.Home) vm.goTo(Screen.Connect) }
+            LaunchedEffect(com.example.wallet.walletconnect.WalletConnect.queue.size, vm.screen, vm.wcPrepared) { vm.wcPump() }
+            WcRequestDialog(vm, activity)
             ArrivalSwapDialog(vm, activity)
             BackupFileDialogs(vm, activity)
             CrashDialog()
@@ -576,6 +581,19 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     }
 }
 
+/** The request an app sent, shown in full once it has been decoded and verified; nothing is signed until the user approves with a fingerprint. */
+@Composable
+private fun WcRequestDialog(vm: WalletViewModel, activity: FragmentActivity) {
+    val p = vm.wcPrepared ?: return
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text(p.title) },
+        text = { Text(p.body, modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+        confirmButton = { Button(onClick = { vm.wcApprove(activity) }, enabled = !vm.sending) { Text("Approve") } },
+        dismissButton = { TextButton(onClick = vm::wcReject, enabled = !vm.sending) { Text("Reject") } }
+    )
+}
+
 @Composable
 private fun ConnectScreen(vm: WalletViewModel) {
     val wc = com.example.wallet.walletconnect.WalletConnect
@@ -585,7 +603,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("WalletConnect", style = MaterialTheme.typography.headlineSmall)
-        Text("Connect only. An app can see this wallet's addresses on ${vm.wcNetworkNames()} and stay connected, but every request to sign or send is refused. Nothing is signed for apps in this version.")
+        Text("Apps you connect can see this wallet's addresses on ${vm.wcNetworkNames()}. They can ask for two things, and you approve each one with your fingerprint: a plain coin or token transfer (the recipient and amount are read from the request itself) and a readable text message to sign. Everything else is refused with a reason: token approvals, permits, swaps and other contract calls, typed data, raw transactions. Requests only reach you while this app is open; it locks when you leave it.")
         if (!wc.available) {
             Text(wc.status, color = MaterialTheme.colorScheme.error)
             Text("To turn it on: create a project at Reown's dashboard, copy its Project ID, add it as the GitHub Variable WALLETCONNECT_PROJECT_ID (Variables tab, not Secrets) and rebuild.", style = MaterialTheme.typography.bodySmall)
@@ -610,7 +628,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
                     if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodySmall)
                     Text(p.verification, style = MaterialTheme.typography.bodySmall)
                     if (p.requestedChains.isNotEmpty()) Text("Asks for networks: ${p.requestedChains.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
-                    Text("If you connect, the app sees your public addresses on ${vm.wcNetworkNames()}. It cannot move funds or sign anything: this wallet refuses every request.", style = MaterialTheme.typography.bodySmall)
+                    Text("If you connect, the app sees your public addresses on ${vm.wcNetworkNames()}. It can only ask for plain transfers and text signatures, and each one needs your approval.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { wc.approve(vm.wcAccounts()) }) { Text("Connect") }
                         OutlinedButton(onClick = wc::reject) { Text("Reject") }
@@ -638,7 +656,10 @@ private fun ConnectScreen(vm: WalletViewModel) {
             wc.sessions.forEach { s ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("${s.name}\n${s.url}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { wc.disconnect(s.topic) }) { Text("Disconnect") }
+                    Column(horizontalAlignment = Alignment.End) {
+                        OutlinedButton(onClick = { wc.disconnect(s.topic) }) { Text("Disconnect") }
+                        TextButton(onClick = { wc.extend(s.topic) }) { Text("Extend") }
+                    }
                 }
             }
         }

@@ -17,11 +17,14 @@ class WcPolicyTest {
         assertFalse("eth_sign" in WcPolicy.METHODS)
         assertFalse("eth_signTransaction" in WcPolicy.METHODS)
         assertFalse("eth_sendRawTransaction" in WcPolicy.METHODS)
+        // typed data (Permit, Permit2, orders) cannot be verified from the request, so it is not announced either
+        assertFalse(WcPolicy.METHODS.any { it.startsWith("eth_signTypedData") })
+        assertEquals(listOf("personal_sign", "eth_sendTransaction"), WcPolicy.METHODS)
     }
 
     @Test fun refusalIsEip1193UserRejected() {
         assertEquals(4001, WcPolicy.REJECT_CODE)
-        assertTrue(WcPolicy.REJECT_MESSAGE.contains("connect-only"))
+        assertTrue(WcPolicy.REJECT_MESSAGE.contains("plain coin and token transfers"))
     }
 
     @Test fun noticeNamesTheMethodAndApp() {
