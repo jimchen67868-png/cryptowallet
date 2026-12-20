@@ -522,6 +522,24 @@ class EthereumProvider(
     override fun tokenInfo(address: String): TokenInfo? =
         (tokenStore.list(chain) + knownTokens).firstOrNull { it.address.equals(address, ignoreCase = true) }
 
+    override suspend fun estimateVerifiedCallFee(from: String, to: String, data: String, valueWei: BigInteger): BigDecimal? = withContext(Dispatchers.IO) {
+        val gas = gasForCall(from, to, valueWei, data)
+        BigDecimal(gas.multiply(web3.ethGasPrice().send().gasPrice)).movePointLeft(18)
+    }
+
+    override suspend fun sendVerifiedSwap(seed: ByteArray, to: String, data: String, valueWei: BigInteger): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        // checked again here, on the final bytes, and the verified canonical call (without the app's trailing tag) is what gets signed
+        val v = com.example.wallet.walletconnect.WcUniswap.verify(chainId, creds.address, to, valueWei, data, System.currentTimeMillis() / 1000)
+        if (v is com.example.wallet.walletconnect.WcUniswap.Result.Refused) throw IllegalStateException(v.reason)
+        val swap = (v as com.example.wallet.walletconnect.WcUniswap.Result.Ok).swap
+        val gas = gasForCall(creds.address, swap.router, valueWei, swap.canonicalData) // fails here, with the network's reason, if the swap would revert
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, swap.router, swap.canonicalData, valueWei)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     override suspend fun signPersonalMessage(seed: ByteArray, message: ByteArray): String = withContext(Dispatchers.IO) {
         com.example.wallet.walletconnect.WcSign.personalSign(credentials(seed).ecKeyPair, message)
     }

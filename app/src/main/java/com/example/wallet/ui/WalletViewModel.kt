@@ -26,6 +26,7 @@ import com.example.wallet.walletconnect.WalletConnect
 import com.example.wallet.walletconnect.WcAction
 import com.example.wallet.walletconnect.WcPrepared
 import com.example.wallet.walletconnect.WcTx
+import com.example.wallet.walletconnect.WcUniswap
 import com.example.wallet.chain.WithdrawalInfo
 import com.example.wallet.chain.SwapAsset
 import com.example.wallet.chain.SwapGuard
@@ -1279,7 +1280,9 @@ class WalletViewModel(
                     WcAction.SignText(d.bytes)
                 ) to null
             }
-            "eth_sendTransaction" -> when (val d = WcTx.decodeSendTransaction(raw.params, acc.address, chainId)) {
+            "eth_sendTransaction" -> if (WcTx.parseCall(raw.params, acc.address, chainId).first?.dataHex?.startsWith(WcUniswap.SELECTOR) == true) {
+                return wcPrepareSwap(raw, provider, acc.address, chainId, head)
+            } else when (val d = WcTx.decodeSendTransaction(raw.params, acc.address, chainId)) {
                 is WcTx.Decoded.Refused -> return null to d.reason
                 is WcTx.Decoded.Native -> {
                     val amount = BigDecimal(d.valueWei).movePointLeft(18)
@@ -1307,6 +1310,54 @@ class WalletViewModel(
         return null to "This wallet does not support the method ${raw.method}."
     }
 
+    /** A Uniswap swap request: verified byte for byte by [WcUniswap], then checked against market prices where they exist, then shown for approval. */
+    private suspend fun wcPrepareSwap(
+        raw: WalletConnect.Raw, provider: ChainProvider, user: String, chainId: Long, head: String
+    ): Pair<WcPrepared?, String?> {
+        val call = WcTx.parseCall(raw.params, user, chainId).first ?: return null to "The request is not a readable transaction."
+        val swap = when (val r = WcUniswap.verify(chainId, user, call.to, call.valueWei, call.dataHex, System.currentTimeMillis() / 1000)) {
+            is WcUniswap.Result.Refused -> return null to r.reason
+            is WcUniswap.Result.Ok -> r.swap
+        }
+        val info = provider.tokenInfo(swap.tokenOut)
+            ?: return null to "The token you would receive (${swap.tokenOut}) is not in your wallet. Add it first (Add token on the ${provider.chain.label} card), then ask again."
+        val sym = provider.chain.symbol
+        val amountIn = BigDecimal(swap.amountInWei).movePointLeft(18)
+        val minOut = BigDecimal(swap.amountOutMin).movePointLeft(info.decimals)
+        val priceLine: String
+        if (!isTestnet) {
+            val pIn = priceOf(provider.chain, null)
+            val pOut = priceOf(provider.chain, info.address)
+            if (pIn != null && pOut != null && pIn > 0.0) {
+                val inUsd = amountIn.toDouble() * pIn
+                val pct = if (inUsd > 0.0) minOut.toDouble() * pOut / inUsd * 100.0 else 0.0
+                if (pct < 90.0) {
+                    return null to "The swap would accept as little as ${"%.0f".format(pct)}% of the value you send at current prices (at least ${fmt(minOut)} ${info.symbol} for ${fmt(amountIn)} $sym). That slippage setting is too loose to approve."
+                }
+                priceLine = "The minimum is about ${"%.1f".format(pct)}% of the value you send at current prices; the difference is the price you accept to lose to slippage and fees."
+            } else priceLine = "The minimum could not be checked against market prices (no price for one of the two)."
+        } else priceLine = "Test network: no price check."
+        val fee = runCatching { provider.estimateVerifiedCallFee(user, swap.router, swap.canonicalData, swap.amountInWei) }.getOrNull()
+        val via = swap.path.drop(1).dropLast(1)
+        val route = "$sym → ${info.symbol}" + (if (via.isNotEmpty()) " via ${via.joinToString(", ")}" else "") +
+            ", pool fee ${swap.fees.joinToString(" then ") { "%.2f%%".format(it / 10000.0) }}"
+        val minutes = ((swap.deadlineSec - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
+        return WcPrepared(
+            raw, provider.chain, "Swap ${fmt(amountIn)} $sym for ${info.symbol}",
+            head + "Swap ${fmt(amountIn)} $sym for ${info.symbol} on Uniswap.\n\n" +
+                "You send: ${fmt(amountIn)} $sym (the router wraps it in the same transaction)\n" +
+                "You receive at least: ${fmt(minOut)} ${info.symbol}, sent to your own address\n" +
+                "Token: ${info.address}\n" +
+                "Route: $route\n" +
+                "Router: ${swap.router} (Uniswap Universal Router 2.1.2, pinned in this wallet)\n" +
+                "Deadline: in about $minutes min\n" +
+                "Network fee: ${fee?.let { "about ${fmt(it)} $sym" } ?: "unknown until sent"}\n\n" +
+                "$priceLine\n\n" +
+                "The wallet read the call, rebuilt it byte for byte and found nothing else in it. The minimum is the app's own slippage setting: compare it with the rate the app showed you.",
+            WcAction.UniswapSwap(swap.router, swap.canonicalData, swap.amountInWei)
+        ) to null
+    }
+
     fun wcApprove(activity: FragmentActivity) {
         val p = wcPrepared ?: return
         val provider = providers.firstOrNull { it.chain == p.chain } ?: return
@@ -1325,6 +1376,7 @@ class WalletViewModel(
                     is WcAction.SendNative -> provider.send(s, a.to, a.amount)
                     is WcAction.SendToken -> provider.sendToken(s, a.token, a.to, a.amount)
                     is WcAction.SignText -> provider.signPersonalMessage(s, a.bytes)
+                    is WcAction.UniswapSwap -> provider.sendVerifiedSwap(s, a.router, a.dataHex, a.valueWei)
                 }
             }
             s.fill(0)

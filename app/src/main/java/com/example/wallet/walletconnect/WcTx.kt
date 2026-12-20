@@ -46,7 +46,7 @@ object WcTx {
         "b88d4fde" to "an NFT transfer"
     )
 
-    private const val POLICY = "This wallet only signs plain coin transfers, transfers of tokens already in your wallet, and readable text messages."
+    private const val POLICY = "This wallet only signs plain coin transfers, transfers of tokens already in your wallet, readable text messages, and Uniswap swaps of ETH for a token in one verified form."
 
     /** A JSON-RPC quantity: 0x-hex or decimal digits; empty means zero. Null if it is neither. */
     fun parseQuantity(s: String): BigInteger? {
@@ -60,28 +60,41 @@ object WcTx {
         } catch (e: NumberFormatException) { null }
     }
 
-    fun decodeSendTransaction(paramsJson: String, userAddress: String, chainId: Long): Decoded {
-        val tx: JSONObject = try { JSONArray(paramsJson).getJSONObject(0) } catch (e: Exception) { return Decoded.Refused("The request is not a readable transaction.") }
+    /** A transaction request that passed the basic checks: from the user, a valid recipient, readable amount and call data. [dataHex] is lowercase, no 0x. */
+    class Call(val to: String, val valueWei: BigInteger, val dataHex: String)
+
+    /** The checks every request must pass before anything is read from its call data. Returns the call, or a reason to refuse. */
+    fun parseCall(paramsJson: String, userAddress: String, chainId: Long): Pair<Call?, String?> {
+        val tx: JSONObject = try { JSONArray(paramsJson).getJSONObject(0) } catch (e: Exception) { return null to "The request is not a readable transaction." }
         for (k in listOf("authorizationList", "blobVersionedHashes", "maxFeePerBlobGas")) {
-            if (tx.has(k)) return Decoded.Refused("The transaction carries \"$k\", which this wallet does not sign. $POLICY")
+            if (tx.has(k)) return null to "The transaction carries \"$k\", which this wallet does not sign. $POLICY"
         }
         val from = tx.optString("from", "")
         if (!ADDRESS.matches(from) || !from.equals(userAddress, ignoreCase = true)) {
-            return Decoded.Refused("The transaction is not from your address on this network.")
+            return null to "The transaction is not from your address on this network."
         }
         val to = tx.optString("to", "")
-        if (!ADDRESS.matches(to)) return Decoded.Refused("The transaction has no valid recipient (creating a contract is not supported). $POLICY")
+        if (!ADDRESS.matches(to)) return null to "The transaction has no valid recipient (creating a contract is not supported). $POLICY"
         if (tx.has("chainId")) {
             val c = parseQuantity(tx.opt("chainId").toString())
-            if (c == null || c != BigInteger.valueOf(chainId)) return Decoded.Refused("The transaction names a different network than the request.")
+            if (c == null || c != BigInteger.valueOf(chainId)) return null to "The transaction names a different network than the request."
         }
-        val value = parseQuantity(tx.optString("value", "")) ?: return Decoded.Refused("The amount in the transaction is not readable.")
+        val value = parseQuantity(tx.optString("value", "")) ?: return null to "The amount in the transaction is not readable."
 
         val d1 = tx.optString("data", "").trim()
         val d2 = tx.optString("input", "").trim()
-        if (d1.isNotEmpty() && d2.isNotEmpty() && !d1.equals(d2, ignoreCase = true)) return Decoded.Refused("The transaction has two different call data fields.")
+        if (d1.isNotEmpty() && d2.isNotEmpty() && !d1.equals(d2, ignoreCase = true)) return null to "The transaction has two different call data fields."
         val raw = (d1.ifEmpty { d2 }).lowercase().removePrefix("0x")
-        if (!HEX.matches(raw) || raw.length % 2 != 0) return Decoded.Refused("The call data of the transaction is not readable.")
+        if (!HEX.matches(raw) || raw.length % 2 != 0) return null to "The call data of the transaction is not readable."
+        return Call(to, value, raw) to null
+    }
+
+    fun decodeSendTransaction(paramsJson: String, userAddress: String, chainId: Long): Decoded {
+        val (call, why) = parseCall(paramsJson, userAddress, chainId)
+        if (call == null) return Decoded.Refused(why ?: "The request is not a readable transaction.")
+        val to = call.to
+        val value = call.valueWei
+        val raw = call.dataHex
 
         if (raw.isEmpty()) {
             if (value.signum() == 0) return Decoded.Refused("The transaction sends nothing: no amount and no call.")

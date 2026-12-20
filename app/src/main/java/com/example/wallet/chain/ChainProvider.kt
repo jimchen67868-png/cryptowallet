@@ -142,6 +142,13 @@ interface ChainProvider {
     suspend fun quoteSwapKit(userAddress: String, from: SwapAsset, dest: Chain, destAddress: String, amount: BigDecimal): BridgeQuote =
         throw UnsupportedOperationException("SwapKit is not available for ${chain.label}")
 
+    /** Fee of a contract call this wallet has verified (see walletconnect/WcUniswap.kt), in the native coin, or null if it cannot be estimated. */
+    suspend fun estimateVerifiedCallFee(from: String, to: String, data: String, valueWei: java.math.BigInteger): BigDecimal? = null
+
+    /** Sends a Uniswap swap call after checking it again, byte for byte, right before signing. Returns the transaction hash. */
+    suspend fun sendVerifiedSwap(seed: ByteArray, to: String, data: String, valueWei: java.math.BigInteger): String =
+        throw UnsupportedOperationException("Swaps through apps are not available for ${chain.label}")
+
     /** A token this wallet already knows on this network (built in or added by the user), by contract address; null if unknown. */
     fun tokenInfo(address: String): com.example.wallet.data.TokenInfo? = null
 

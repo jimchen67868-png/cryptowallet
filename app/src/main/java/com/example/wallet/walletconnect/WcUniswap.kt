@@ -1,0 +1,139 @@
+package com.example.wallet.walletconnect
+
+import java.math.BigInteger
+
+/**
+ * Verifies ONE form of Uniswap swap that an app can send through WalletConnect: the Universal Router 2.1 call `execute(commands, inputs, deadline)` with exactly
+ * two commands, WRAP_ETH then V3_SWAP_EXACT_IN, that turn the ETH sent with the call into a token that arrives at the user's own address.
+ *
+ * The check is a rebuild: the values (recipient, amounts, path, deadline) are read from the call, the whole call is encoded again from those values in the
+ * one canonical layout, and the call is accepted only if the app's data starts with exactly those bytes. Any other command, flag, extra input, offset or
+ * padding makes the bytes differ and the call is refused. The only thing allowed after the canonical bytes is the short tag Uniswap's app appends
+ * ("unix" + a few bytes), which the router never reads; it is dropped, and the wallet sends the canonical bytes only.
+ *
+ * What it guarantees: the call goes to the router address pinned for the network; all the ETH sent is wrapped and swapped; the output goes to the user's
+ * address (or to msg.sender, which is the user); the path starts at the network's wrapped-native token and passes only the usual fee tiers; the minimum
+ * output is above zero; the deadline is not past and not more than a day away. What it does not guarantee: the price. The minimum output is the app's own
+ * slippage choice, so the caller shows it and, where it has market prices, compares it with the value sent.
+ *
+ * Source of the layout: a real request captured from Uniswap's app on Sepolia (2026-12-20). Router addresses: the Universal Router 2.1.2 release notes
+ * (github.com/Uniswap/universal-router, the 2.1 line has no ABI changes between 2.1.1 and 2.1.2). Only Sepolia has been captured; the other networks use the
+ * same router version, and a different form from the app is simply refused.
+ */
+object WcUniswap {
+    class Router(val address: String, val wrappedNative: String)
+
+    /** Universal Router 2.1.2 and the wrapped-native token per network. The wrapped-native tokens are from Uniswap's deployment pages; Sepolia's also equals the captured path. */
+    val ROUTERS: Map<Long, Router> = mapOf(
+        1L to Router("0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85", "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"),
+        42161L to Router("0x2d01411773c8C24805306E89A41F7855C3c4Fe65", "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"),
+        8453L to Router("0xd6145b2D3F379919E8CdEda7B97e37c4b2Ca9c40", "0x4200000000000000000000000000000000000006"),
+        11155111L to Router("0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3", "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"),
+        84532L to Router("0x8702463e73f74d0b6765aBceb314Ef07aCb92650", "0x4200000000000000000000000000000000000006")
+    )
+
+    class Swap(
+        val router: String,
+        val amountInWei: BigInteger,
+        val tokenOut: String,
+        /** Every token on the path in order, first the wrapped-native token, last [tokenOut]; lowercase. */
+        val path: List<String>,
+        /** Pool fee tier of each hop in hundredths of a basis point (500 = 0.05%). */
+        val fees: List<Int>,
+        val amountOutMin: BigInteger,
+        val deadlineSec: Long,
+        /** 0x + selector + the canonical encoding: exactly what is sent, without the app's trailing tag. */
+        val canonicalData: String
+    )
+
+    sealed class Result {
+        class Ok(val swap: Swap) : Result()
+        class Refused(val reason: String) : Result()
+    }
+
+    const val SELECTOR = "3593564c"
+    private const val SUFFIX_MARKER = "756e6978" // "unix"
+    private const val MAX_SUFFIX_BYTES = 64
+    private val FEE_TIERS = setOf(100, 500, 3000, 10000)
+    private const val MAX_HOPS = 3
+    private const val ONE_DAY_SEC = 24 * 60 * 60L
+    private val ADDRESS_THIS = BigInteger.valueOf(2) // the router itself
+    private val MSG_SENDER = BigInteger.ONE // the router's stand-in for whoever sent the transaction
+
+    private fun refuse(reason: String): Result = Result.Refused(reason)
+
+    private fun w(n: BigInteger): String = n.toString(16).padStart(64, '0')
+    private fun w(n: Long): String = w(BigInteger.valueOf(n))
+
+    private fun encode(deadline: BigInteger, wrapAmount: BigInteger, recipient: BigInteger, amountIn: BigInteger, amountOutMin: BigInteger, pathHex: String): String {
+        val padded = pathHex + "0".repeat((64 - pathHex.length % 64) % 64)
+        val paddedBytes = padded.length / 2
+        val len1 = 6 * 32 + 32 + paddedBytes + 32
+        return w(0x60L) + w(0xa0L) + w(deadline) +
+            w(2L) + "0b00" + "0".repeat(60) +                                  // commands: WRAP_ETH, V3_SWAP_EXACT_IN
+            w(2L) + w(0x40L) + w(0xa0L) +                                       // two inputs
+            w(0x40L) + w(ADDRESS_THIS) + w(wrapAmount) +                        // WRAP_ETH(recipient = router, amount)
+            w(len1.toLong()) + w(recipient) + w(amountIn) + w(amountOutMin) +   // V3_SWAP_EXACT_IN(recipient, amountIn, amountOutMin,
+            w(0xc0L) + w(0L) + w(0xc0L + 32 + paddedBytes) +                    //   path, payerIsUser = false, minHopPriceX36 = [])
+            w(pathHex.length / 2L) + padded + w(0L)
+    }
+
+    fun verify(chainId: Long, user: String, to: String, valueWei: BigInteger, dataHex: String, nowSec: Long): Result {
+        val router = ROUTERS[chainId] ?: return refuse("Uniswap swaps through an app are not enabled on this network in this wallet.")
+        if (!to.equals(router.address, ignoreCase = true)) return refuse("The call does not go to the Uniswap Universal Router this wallet has pinned for this network.")
+        if (valueWei.signum() <= 0) return refuse("A swap of ETH must send ETH with the call.")
+        val d = dataHex.lowercase().removePrefix("0x")
+        if (!d.startsWith(SELECTOR)) return refuse("The call is not a Universal Router execute call.")
+        val b = d.substring(8)
+        fun word(i: Int): BigInteger? = if (b.length >= 64 * (i + 1)) BigInteger(b.substring(64 * i, 64 * i + 64), 16) else null
+        val unreadable = refuse("The swap call is not in the form this wallet can verify.")
+
+        val deadline = word(2) ?: return unreadable
+        val wrapAmount = word(10) ?: return unreadable
+        val recipient = word(12) ?: return unreadable
+        val amountIn = word(13) ?: return unreadable
+        val amountOutMin = word(14) ?: return unreadable
+        val pathLen = word(18) ?: return unreadable
+        if (pathLen.bitLength() > 8) return unreadable
+        val len = pathLen.toInt()
+        if (len < 43 || len > 20 + 23 * MAX_HOPS || (len - 20) % 23 != 0) return refuse("The swap path is not one this wallet verifies (one to $MAX_HOPS pools).")
+        val pathStart = 19 * 64
+        if (b.length < pathStart + len * 2) return unreadable
+        val pathHex = b.substring(pathStart, pathStart + len * 2)
+
+        val userValue = try { BigInteger(user.removePrefix("0x"), 16) } catch (e: NumberFormatException) { return refuse("Your address is not readable.") }
+        if (recipient != userValue && recipient != MSG_SENDER) return refuse("The swap would send the tokens to an address that is not yours.")
+        if (wrapAmount != valueWei || amountIn != valueWei) return refuse("The amounts in the swap do not match the ETH sent with it.")
+        if (amountOutMin.signum() <= 0) return refuse("The swap accepts any output (minimum received is zero).")
+        if (deadline.bitLength() > 62) return unreadable
+        val deadlineSec = deadline.toLong()
+        if (deadlineSec < nowSec) return refuse("The swap's deadline has already passed.")
+        if (deadlineSec > nowSec + ONE_DAY_SEC) return refuse("The swap's deadline is more than a day away.")
+
+        val tokens = ArrayList<String>()
+        val fees = ArrayList<Int>()
+        tokens.add("0x" + pathHex.substring(0, 40))
+        var pos = 40
+        while (pos < pathHex.length) {
+            fees.add(pathHex.substring(pos, pos + 6).toInt(16))
+            tokens.add("0x" + pathHex.substring(pos + 6, pos + 46))
+            pos += 46
+        }
+        if (!tokens.first().equals(router.wrappedNative, ignoreCase = true)) return refuse("The swap does not start from the wrapped coin of this network.")
+        if (tokens.last().equals(tokens.first(), ignoreCase = true)) return refuse("The swap ends in the token it starts from.")
+        if (fees.any { it !in FEE_TIERS }) return refuse("The swap uses a pool fee tier this wallet does not recognise.")
+
+        val expected = encode(deadline, valueWei, recipient, valueWei, amountOutMin, pathHex)
+        if (!b.startsWith(expected)) return refuse("The call is not the plain wrap-ETH-then-swap form this wallet verifies (other commands, flags or inputs are present).")
+        val suffix = b.substring(expected.length)
+        if (suffix.isNotEmpty() && !(suffix.length % 2 == 0 && suffix.length / 2 <= MAX_SUFFIX_BYTES && suffix.startsWith(SUFFIX_MARKER))) {
+            return refuse("The call has extra bytes after the swap that this wallet does not recognise.")
+        }
+        return Result.Ok(
+            Swap(
+                router = router.address, amountInWei = valueWei, tokenOut = tokens.last(), path = tokens.map { it.lowercase() }, fees = fees,
+                amountOutMin = amountOutMin, deadlineSec = deadlineSec, canonicalData = "0x$SELECTOR$expected"
+            )
+        )
+    }
+}
