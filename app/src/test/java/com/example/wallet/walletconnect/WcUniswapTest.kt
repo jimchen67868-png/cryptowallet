@@ -97,6 +97,17 @@ class WcUniswapTest {
         assertTrue(isRefused(verify(data = hop)))
     }
 
+    @Test fun otherRoutesAreNamedInTheRefusal() {
+        val v4 = captured.replace("0b00" + "0".repeat(60), "0b10" + "0".repeat(60))
+        val why = refused(verify(data = v4))
+        assertTrue(why, why.contains("WRAP_ETH, V4_SWAP"))
+        val v2 = captured.replace("0b00" + "0".repeat(60), "0b08" + "0".repeat(60))
+        assertTrue(refused(verify(data = v2)).contains("V2_SWAP_EXACT_IN"))
+        val three = captured.replace("0000000000000000000000000000000000000000000000000000000000000002" + "0b00" + "0".repeat(60),
+            "0000000000000000000000000000000000000000000000000000000000000003" + "0b0010" + "0".repeat(58))
+        assertTrue(isRefused(verify(data = three)))
+    }
+
     @Test fun pathMustStartAtTheWrappedCoinAndUseKnownFees() {
         val badStart = captured.replace("fff9976782d46cc05630d1f6ebab18b2324d6b14", "ffffffffffffffffffffffffffffffffffffffff")
         assertTrue(refused(verify(data = badStart)).contains("wrapped coin"))

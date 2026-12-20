@@ -62,6 +62,19 @@ object WcUniswap {
 
     private fun refuse(reason: String): Result = Result.Refused(reason)
 
+    /** Names of the Universal Router commands, for refusals only (so the user sees what the app asked for). Unknown ones show as hex. */
+    private val COMMAND_NAMES = mapOf(
+        0x00 to "V3_SWAP_EXACT_IN", 0x01 to "V3_SWAP_EXACT_OUT", 0x02 to "PERMIT2_TRANSFER_FROM", 0x03 to "PERMIT2_PERMIT_BATCH", 0x04 to "SWEEP",
+        0x05 to "TRANSFER", 0x06 to "PAY_PORTION", 0x08 to "V2_SWAP_EXACT_IN", 0x09 to "V2_SWAP_EXACT_OUT", 0x0a to "PERMIT2_PERMIT",
+        0x0b to "WRAP_ETH", 0x0c to "UNWRAP_WETH", 0x10 to "V4_SWAP"
+    )
+
+    private fun describeCommands(hex: String): String =
+        hex.chunked(2).joinToString(", ") { byte ->
+            val v = byte.toInt(16)
+            (COMMAND_NAMES[v and 0x1f] ?: "0x" + (v and 0x1f).toString(16).padStart(2, '0')) + if (v and 0x80 != 0) " (allowed to fail)" else ""
+        }
+
     private fun w(n: BigInteger): String = n.toString(16).padStart(64, '0')
     private fun w(n: Long): String = w(BigInteger.valueOf(n))
 
@@ -87,6 +100,18 @@ object WcUniswap {
         val b = d.substring(8)
         fun word(i: Int): BigInteger? = if (b.length >= 64 * (i + 1)) BigInteger(b.substring(64 * i, 64 * i + 64), 16) else null
         val unreadable = refuse("The swap call is not in the form this wallet can verify.")
+
+        // say what the call asks for when it is not the one verified pair of commands, before reading any further
+        val cmdLenWord = word(3)
+        if (word(0) == BigInteger.valueOf(0x60) && cmdLenWord != null && cmdLenWord.bitLength() < 6 && cmdLenWord.toInt() in 1..16) {
+            val n = cmdLenWord.toInt()
+            if (b.length >= 64 * 4 + 2 * n) {
+                val cmds = b.substring(64 * 4, 64 * 4 + 2 * n)
+                if (cmds != "0b00") {
+                    return refuse("This swap uses the commands ${describeCommands(cmds)}. This wallet verifies only WRAP_ETH followed by V3_SWAP_EXACT_IN (ETH for a token through one to $MAX_HOPS Uniswap v3 pools); other routes, such as Uniswap v4 or v2 pools, are refused.")
+                }
+            }
+        }
 
         val deadline = word(2) ?: return unreadable
         val wrapAmount = word(10) ?: return unreadable
