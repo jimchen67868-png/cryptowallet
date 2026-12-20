@@ -61,6 +61,10 @@ object WalletConnect {
     var refusalDetails by mutableStateOf<String?>(null)
         private set
 
+    /** The last refused request with its reason and its parameters (public data), kept after the pop-up is dismissed so it can still be copied. */
+    var lastRefusedRequest by mutableStateOf<String?>(null)
+        private set
+
     fun clearRefusal() { refusal = null; refusalDetails = null }
 
     private fun details(method: String, chain: String?, params: String): String = "method: $method\nnetwork: ${chain ?: "unknown"}\nparams: $params"
@@ -262,6 +266,7 @@ object WalletConnect {
         this.notice = notice
         this.refusal = notice
         this.refusalDetails = details
+        if (details != null) lastRefusedRequest = "$notice\n\n--- request ---\n$details"
         note("refused: $notice")
         sendResponse(topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = id, code = code, message = message))
     }

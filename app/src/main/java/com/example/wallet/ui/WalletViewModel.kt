@@ -1339,13 +1339,13 @@ class WalletViewModel(
         } else priceLine = "Test network: no price check."
         val fee = runCatching { provider.estimateVerifiedCallFee(user, swap.router, swap.canonicalData, swap.amountInWei) }.getOrNull()
         val via = swap.path.drop(1).dropLast(1)
-        val route = "$sym → ${info.symbol}" + (if (via.isNotEmpty()) " via ${via.joinToString(", ")}" else "") +
+        val route = "$sym → ${info.symbol} through Uniswap v${swap.poolVersion}" + (if (via.isNotEmpty()) " via ${via.joinToString(", ")}" else "") +
             ", pool fee ${swap.fees.joinToString(" then ") { "%.2f%%".format(it / 10000.0) }}"
         val minutes = ((swap.deadlineSec - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
         return WcPrepared(
             raw, provider.chain, "Swap ${fmt(amountIn)} $sym for ${info.symbol}",
             head + "Swap ${fmt(amountIn)} $sym for ${info.symbol} on Uniswap.\n\n" +
-                "You send: ${fmt(amountIn)} $sym (the router wraps it in the same transaction)\n" +
+                "You send: ${fmt(amountIn)} $sym" + (if (swap.poolVersion == 3) " (the router wraps it in the same transaction)" else "") + "\n" +
                 "You receive at least: ${fmt(minOut)} ${info.symbol}, sent to your own address\n" +
                 "Token: ${info.address}\n" +
                 "Route: $route\n" +

@@ -686,6 +686,9 @@ private fun ConnectScreen(vm: WalletViewModel) {
             Text(wc.log.takeLast(15).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { clipboard.setText(AnnotatedString(wc.log.joinToString("\n"))) }) { Text("Copy log") }
         }
+        wc.lastRefusedRequest?.let { last ->
+            TextButton(onClick = { clipboard.setText(AnnotatedString(last)) }) { Text("Copy last refused request") }
+        }
 
         Text("Connected apps", style = MaterialTheme.typography.titleSmall)
         if (wc.sessions.isEmpty()) {
