@@ -598,7 +598,11 @@ private fun WcRefusalDialog() {
             )
         },
         confirmButton = { TextButton(onClick = wc::clearRefusal) { Text("OK") } },
-        dismissButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copy") } }
+        dismissButton = {
+            // the copy carries the request as the app sent it (public data), so a refusal can be examined
+            val full = wc.refusalDetails?.let { "$text\n\n--- request ---\n$it" } ?: text
+            TextButton(onClick = { clipboard.setText(AnnotatedString(full)) }) { Text("Copy") }
+        }
     )
 }
 

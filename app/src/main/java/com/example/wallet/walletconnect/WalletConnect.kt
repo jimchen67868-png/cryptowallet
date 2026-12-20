@@ -57,7 +57,13 @@ object WalletConnect {
     var refusal by mutableStateOf<String?>(null)
         private set
 
-    fun clearRefusal() { refusal = null }
+    /** The refused request as the app sent it (method, network, parameters): public data, copied with the refusal so a refusal can be examined. */
+    var refusalDetails by mutableStateOf<String?>(null)
+        private set
+
+    fun clearRefusal() { refusal = null; refusalDetails = null }
+
+    private fun details(method: String, chain: String?, params: String): String = "method: $method\nnetwork: ${chain ?: "unknown"}\nparams: $params"
 
     /** Requests waiting for the wallet to be unlocked and for the user's decision, oldest first. */
     var queue by mutableStateOf<List<Raw>>(emptyList())
@@ -135,9 +141,15 @@ object WalletConnect {
             val validation = verifyContext.validation.name
             when {
                 WcPolicy.isWarning(validation) ->
-                    answerError(sessionRequest.topic, sessionRequest.request.id, "Refused a $method request from $app: the request does not come from the website it claims.")
+                    answerError(
+                        sessionRequest.topic, sessionRequest.request.id, "Refused a $method request from $app: the request does not come from the website it claims.",
+                        details = details(method, sessionRequest.chainId, sessionRequest.request.params)
+                    )
                 method !in WcPolicy.METHODS ->
-                    answerError(sessionRequest.topic, sessionRequest.request.id, WcPolicy.refusedNotice(method, app))
+                    answerError(
+                        sessionRequest.topic, sessionRequest.request.id, WcPolicy.refusedNotice(method, app),
+                        details = details(method, sessionRequest.chainId, sessionRequest.request.params)
+                    )
                 else -> {
                     queue = queue + Raw(
                         topic = sessionRequest.topic,
@@ -228,9 +240,12 @@ object WalletConnect {
     }
 
     /** Answers a request with an error and tells the user why. */
-    private fun answerError(topic: String, id: Long, notice: String, code: Int = WcPolicy.REJECT_CODE, message: String = WcPolicy.REJECT_MESSAGE) {
+    private fun answerError(
+        topic: String, id: Long, notice: String, code: Int = WcPolicy.REJECT_CODE, message: String = WcPolicy.REJECT_MESSAGE, details: String? = null
+    ) {
         this.notice = notice
         this.refusal = notice
+        this.refusalDetails = details
         sendResponse(topic, Wallet.Model.JsonRpcResponse.JsonRpcError(id = id, code = code, message = message))
     }
 
@@ -245,7 +260,7 @@ object WalletConnect {
     /** Refuses a queued request and removes it. [reason] is shown to the user and sent to the app. */
     fun refuse(raw: Raw, reason: String) {
         queue = queue.filter { it !== raw }
-        answerError(raw.topic, raw.id, "Refused a ${raw.method} request from ${raw.app}: $reason", WcPolicy.REJECT_CODE, reason)
+        answerError(raw.topic, raw.id, "Refused a ${raw.method} request from ${raw.app}: $reason", WcPolicy.REJECT_CODE, reason, details(raw.method, raw.chain, raw.params))
     }
 
     /** The user said no. */
