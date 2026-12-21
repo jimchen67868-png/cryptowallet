@@ -107,7 +107,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
             LaunchedEffect(wcProposal != null, vm.screen) { if (wcProposal != null && vm.screen == Screen.Home) vm.goTo(Screen.Connect) }
             LaunchedEffect(com.example.wallet.walletconnect.WalletConnect.queue.size, vm.screen, vm.wcPrepared) { vm.wcPump() }
             WcRequestDialog(vm, activity)
-            WcRefusalDialog()
+            WcRefusalDialog(vm)
             ArrivalSwapDialog(vm, activity)
             BackupFileDialogs(vm, activity)
             CrashDialog()
@@ -587,20 +587,27 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
 
 /** Tells the user that a request from a connected app was refused and why, so a refusal is never a silent nothing. */
 @Composable
-private fun WcRefusalDialog() {
+private fun WcRefusalDialog(vm: WalletViewModel) {
     val wc = com.example.wallet.walletconnect.WalletConnect
     val text = wc.refusal ?: return
     val clipboard = LocalClipboardManager.current
+    val close = { wc.clearRefusal(); vm.wcClearMissingToken() }
     AlertDialog(
-        onDismissRequest = wc::clearRefusal,
+        onDismissRequest = close,
         title = { Text("Request refused") },
         text = {
-            Text(
-                text + "\n\nNothing was signed or sent. The app was told why.",
-                modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall
-            )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text + "\n\nNothing was signed or sent. The app was told why.", style = MaterialTheme.typography.bodySmall)
+                vm.wcMissingToken?.let { (chain, address) ->
+                    Text(
+                        "The rest of the request was checked and is fine. If you recognise this token on ${chain.label} (check the address on a block explorer), you can add it and then ask the app again:\n$address",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(onClick = vm::wcAddMissingToken) { Text("Add this token") }
+                }
+            }
         },
-        confirmButton = { TextButton(onClick = wc::clearRefusal) { Text("OK") } },
+        confirmButton = { TextButton(onClick = close) { Text("OK") } },
         dismissButton = {
             // the copy carries the request as the app sent it (public data), so a refusal can be examined
             val full = wc.refusalDetails?.let { "$text\n\n--- request ---\n$it" } ?: text

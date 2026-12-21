@@ -1238,6 +1238,20 @@ class WalletViewModel(
         id to addr
     }
 
+    /** A token an app's request needs that is not in the wallet yet: the refusal pop-up offers to add it. Only set for a request that was otherwise verified. */
+    var wcMissingToken by mutableStateOf<Pair<Chain, String>?>(null)
+        private set
+
+    fun wcClearMissingToken() { wcMissingToken = null }
+
+    /** Adds the token the last refused request needed (the wallet looks up its name and decimals on the network). The user asks for this by tapping the button. */
+    fun wcAddMissingToken() {
+        val m = wcMissingToken ?: return
+        wcMissingToken = null
+        WalletConnect.clearRefusal()
+        addToken(m.first, m.second)
+    }
+
     /** The request the user is being asked about: decoded and verified, waiting for Approve or Reject. */
     var wcPrepared by mutableStateOf<WcPrepared?>(null)
         private set
@@ -1262,6 +1276,7 @@ class WalletViewModel(
     private fun fmt(v: BigDecimal): String = v.stripTrailingZeros().toPlainString()
 
     private suspend fun wcPrepare(raw: WalletConnect.Raw): Pair<WcPrepared?, String?> {
+        wcMissingToken = null // only a refusal for this very request may offer to add a token
         val caip = raw.chain ?: return null to "The request does not say which network it is for."
         val chainId = (if (caip.startsWith("eip155:")) caip.removePrefix("eip155:").toLongOrNull() else null)
             ?: return null to "The request is for a network this wallet does not know ($caip)."
@@ -1295,7 +1310,10 @@ class WalletViewModel(
                 }
                 is WcTx.Decoded.Erc20Transfer -> {
                     val info = provider.tokenInfo(d.token)
-                        ?: return null to "The token contract ${d.token} is not in your wallet. Add the token first (Add token on the $net card), then ask again."
+                    if (info == null) {
+                        wcMissingToken = provider.chain to d.token
+                        return null to "The token contract ${d.token} is not in your wallet. Add the token first (Add token on the $net card), then ask again."
+                    }
                     val amount = BigDecimal(d.amount).movePointLeft(info.decimals)
                     val token = com.example.wallet.chain.TokenBalance(id = info.address, symbol = info.symbol, balance = BigDecimal.ZERO, decimals = info.decimals)
                     val fee = runCatching { provider.estimateTokenFee(acc.address, token, d.to, amount) }.getOrNull()
@@ -1320,7 +1338,10 @@ class WalletViewModel(
             is WcUniswap.Result.Ok -> r.swap
         }
         val info = provider.tokenInfo(swap.tokenOut)
-            ?: return null to "The token you would receive (${swap.tokenOut}) is not in your wallet. Add it first (Add token on the ${provider.chain.label} card), then ask again."
+        if (info == null) {
+            wcMissingToken = provider.chain to swap.tokenOut
+            return null to "The token you would receive (${swap.tokenOut}) is not in your wallet. Add it first (Add token on the ${provider.chain.label} card), then ask again."
+        }
         val sym = provider.chain.symbol
         val amountIn = BigDecimal(swap.amountInWei).movePointLeft(18)
         val minOut = BigDecimal(swap.amountOutMin).movePointLeft(info.decimals)
