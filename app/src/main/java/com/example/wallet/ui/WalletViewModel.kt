@@ -27,6 +27,7 @@ import com.example.wallet.walletconnect.WcAction
 import com.example.wallet.walletconnect.WcPrepared
 import com.example.wallet.walletconnect.WcTx
 import com.example.wallet.walletconnect.WcUniswap
+import com.example.wallet.walletconnect.WcWeth
 import com.example.wallet.chain.WithdrawalInfo
 import com.example.wallet.chain.SwapAsset
 import com.example.wallet.chain.SwapGuard
@@ -1295,9 +1296,17 @@ class WalletViewModel(
                     WcAction.SignText(d.bytes)
                 ) to null
             }
-            "eth_sendTransaction" -> if (WcTx.parseCall(raw.params, acc.address, chainId).first?.dataHex?.startsWith(WcUniswap.SELECTOR) == true) {
-                return wcPrepareSwap(raw, provider, acc.address, chainId, head)
-            } else when (val d = WcTx.decodeSendTransaction(raw.params, acc.address, chainId)) {
+            "eth_sendTransaction" -> {
+                val call = WcTx.parseCall(raw.params, acc.address, chainId).first
+                if (call != null) {
+                    val weth = WcWeth.decode(chainId, call.to, call.valueWei, call.dataHex)
+                    if (weth != null) return wcPrepareWeth(raw, provider, acc.address, call.to, call.valueWei, weth, head)
+                    if (call.dataHex.startsWith(WcUniswap.SELECTOR)) return wcPrepareSwap(raw, provider, acc.address, chainId, head)
+                }
+            }
+        }
+        when (raw.method) {
+            "eth_sendTransaction" -> when (val d = WcTx.decodeSendTransaction(raw.params, acc.address, chainId)) {
                 is WcTx.Decoded.Refused -> return null to d.reason
                 is WcTx.Decoded.Native -> {
                     val amount = BigDecimal(d.valueWei).movePointLeft(18)
@@ -1326,6 +1335,45 @@ class WalletViewModel(
             }
         }
         return null to "This wallet does not support the method ${raw.method}."
+    }
+
+    /** Wrapping or unwrapping the network's coin: a plain, fully readable call to the pinned wrapped-coin contract. */
+    private suspend fun wcPrepareWeth(
+        raw: WalletConnect.Raw, provider: ChainProvider, user: String, to: String, valueWei: BigInteger, decoded: WcWeth.Decoded, head: String
+    ): Pair<WcPrepared?, String?> {
+        val sym = provider.chain.symbol
+        val wsym = "W$sym"
+        return when (decoded) {
+            is WcWeth.Decoded.Refused -> null to decoded.reason
+            is WcWeth.Decoded.Wrap -> {
+                val amount = BigDecimal(decoded.amountWei).movePointLeft(18)
+                val fee = runCatching { provider.estimateVerifiedCallFee(user, to, decoded.data, valueWei) }.getOrNull()
+                WcPrepared(
+                    raw, provider.chain, "Wrap ${fmt(amount)} $sym",
+                    head + "Wrap ${fmt(amount)} $sym into $wsym.\n\n" +
+                        "You send: ${fmt(amount)} $sym\n" +
+                        "You receive: ${fmt(amount)} $wsym, minted to your own address (one for one; $wsym is a token, and you can unwrap it again)\n" +
+                        "Contract: ${decoded.wrappedNative} (the wrapped-coin contract of ${provider.chain.label}, pinned in this wallet)\n" +
+                        "Network fee: ${fee?.let { "about ${fmt(it)} $sym" } ?: "unknown until sent"}\n\n" +
+                        "The call has no recipient field: the contract mints to whoever sends it.",
+                    WcAction.WethCall(to, decoded.data, valueWei)
+                ) to null
+            }
+            is WcWeth.Decoded.Unwrap -> {
+                val amount = BigDecimal(decoded.amountWei).movePointLeft(18)
+                val fee = runCatching { provider.estimateVerifiedCallFee(user, to, decoded.data, valueWei) }.getOrNull()
+                WcPrepared(
+                    raw, provider.chain, "Unwrap ${fmt(amount)} $wsym",
+                    head + "Unwrap ${fmt(amount)} $wsym into $sym.\n\n" +
+                        "You give up: ${fmt(amount)} $wsym from your address\n" +
+                        "You receive: ${fmt(amount)} $sym, sent back to your own address\n" +
+                        "Contract: ${decoded.wrappedNative} (the wrapped-coin contract of ${provider.chain.label}, pinned in this wallet)\n" +
+                        "Network fee: ${fee?.let { "about ${fmt(it)} $sym" } ?: "unknown until sent"}\n\n" +
+                        "The call has no recipient field: the contract pays whoever sends it.",
+                    WcAction.WethCall(to, decoded.data, valueWei)
+                ) to null
+            }
+        }
     }
 
     /** A Uniswap swap request: verified byte for byte by [WcUniswap], then checked against market prices where they exist, then shown for approval. */
@@ -1398,6 +1446,7 @@ class WalletViewModel(
                     is WcAction.SendToken -> provider.sendToken(s, a.token, a.to, a.amount)
                     is WcAction.SignText -> provider.signPersonalMessage(s, a.bytes)
                     is WcAction.UniswapSwap -> provider.sendVerifiedSwap(s, a.router, a.dataHex, a.valueWei)
+                    is WcAction.WethCall -> provider.sendVerifiedWethCall(s, a.to, a.dataHex, a.valueWei)
                 }
             }
             s.fill(0)

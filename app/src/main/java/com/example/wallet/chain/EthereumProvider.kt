@@ -527,6 +527,22 @@ class EthereumProvider(
         BigDecimal(gas.multiply(web3.ethGasPrice().send().gasPrice)).movePointLeft(18)
     }
 
+    override suspend fun sendVerifiedWethCall(seed: ByteArray, to: String, data: String, valueWei: BigInteger): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val v = com.example.wallet.walletconnect.WcWeth.decode(chainId, to, valueWei, data)
+        val canonical = when (v) {
+            is com.example.wallet.walletconnect.WcWeth.Decoded.Wrap -> v.data
+            is com.example.wallet.walletconnect.WcWeth.Decoded.Unwrap -> v.data
+            is com.example.wallet.walletconnect.WcWeth.Decoded.Refused -> throw IllegalStateException(v.reason)
+            null -> throw IllegalStateException("This is not a wrap or unwrap call to the pinned wrapped-coin contract.")
+        }
+        val gas = gasForCall(creds.address, to, valueWei, canonical) // fails here, with the network's reason, if it would revert (for example not enough WETH)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, to, canonical, valueWei)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     override suspend fun sendVerifiedSwap(seed: ByteArray, to: String, data: String, valueWei: BigInteger): String = withContext(Dispatchers.IO) {
         val creds = credentials(seed)
         // checked again here, on the final bytes, and the verified canonical call (without the app's trailing tag) is what gets signed

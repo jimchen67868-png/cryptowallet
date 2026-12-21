@@ -46,7 +46,7 @@ object WcTx {
         "b88d4fde" to "an NFT transfer"
     )
 
-    private const val POLICY = "This wallet only signs plain coin transfers, transfers of tokens already in your wallet, readable text messages, and Uniswap swaps of ETH for a token in one verified form."
+    private const val POLICY = "This wallet only signs plain coin transfers, transfers of tokens already in your wallet, readable text messages, wrapping and unwrapping the network's coin, and Uniswap swaps of ETH for a token in verified forms."
 
     /** A JSON-RPC quantity: 0x-hex or decimal digits; empty means zero. Null if it is neither. */
     fun parseQuantity(s: String): BigInteger? {
