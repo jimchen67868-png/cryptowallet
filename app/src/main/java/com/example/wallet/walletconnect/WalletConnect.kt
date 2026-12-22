@@ -27,7 +27,7 @@ object WalletConnect {
         val requestedChains: List<String>
     )
 
-    class SessionInfo(val topic: String, val name: String, val url: String)
+    class SessionInfo(val topic: String, val name: String, val url: String, val shares: String = "")
 
     /** A request waiting for the user (queued only for the two supported methods). [params] is the app's JSON, kept in memory only. */
     class Raw(
@@ -265,7 +265,10 @@ object WalletConnect {
 
     fun refreshSessions() {
         sessions = runCatching {
-            WalletKit.getListOfActiveSessions().map { SessionInfo(it.topic, it.metaData?.name ?: "Unknown app", it.metaData?.url.orEmpty()) }
+            WalletKit.getListOfActiveSessions().map { s ->
+                val ids = runCatching { s.namespaces.values.flatMap { it.accounts } }.getOrDefault(emptyList())
+                SessionInfo(s.topic, s.metaData?.name ?: "Unknown app", s.metaData?.url.orEmpty(), WcPolicy.sharedSummary(ids))
+            }
         }.getOrDefault(sessions)
     }
 

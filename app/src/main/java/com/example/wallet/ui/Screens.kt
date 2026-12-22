@@ -664,6 +664,11 @@ private fun ConnectScreen(vm: WalletViewModel) {
                     if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodySmall)
                     Text(p.verification, style = MaterialTheme.typography.bodySmall)
                     if (p.requestedChains.isNotEmpty()) Text("Asks for networks: ${p.requestedChains.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (com.example.wallet.walletconnect.WcPolicy.asksForSolana(p.requestedChains)) "This app asks for a Solana account, so it can fill in your Solana address itself."
+                        else "This app does not ask for a Solana account, so it cannot fill in your Solana address itself: you paste it where it asks.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Text("If you connect, the app sees your public addresses on ${vm.wcNetworkNames()}. It can only ask for plain transfers and text signatures, and each one needs your approval.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { wc.approve(vm.wcAccounts(), vm.wcSolanaAccounts()) }) { Text("Connect") }
@@ -703,7 +708,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
         } else {
             wc.sessions.forEach { s ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.name}\n${s.url}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Text("${s.name}\n${s.url}\nShares: ${s.shares.ifEmpty { "unknown" }}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     Column(horizontalAlignment = Alignment.End) {
                         OutlinedButton(onClick = { wc.disconnect(s.topic) }) { Text("Disconnect") }
                         TextButton(onClick = { wc.extend(s.topic) }) { Text("Extend") }

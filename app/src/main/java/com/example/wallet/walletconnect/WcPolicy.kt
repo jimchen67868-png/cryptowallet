@@ -42,6 +42,19 @@ object WcPolicy {
         else -> "Not verified: the origin of this request could not be checked."
     }
 
+    /** What a connection shares, in words, from the account ids of its session ("eip155:1:0x…", "solana:…:…"). */
+    fun sharedSummary(accountIds: List<String>): String {
+        val evm = accountIds.count { it.startsWith("eip155:") }
+        val sol = accountIds.count { it.startsWith("solana:") }
+        val parts = ArrayList<String>()
+        if (evm > 0) parts.add("$evm EVM network${if (evm == 1) "" else "s"}")
+        if (sol > 0) parts.add("Solana")
+        return if (parts.isEmpty()) "nothing" else parts.joinToString(" and ")
+    }
+
+    /** Whether a connection request asks for a Solana account (in its required or optional networks). */
+    fun asksForSolana(requestedChains: List<String>): Boolean = requestedChains.any { it.startsWith("solana:") }
+
     fun isWarning(validation: String): Boolean = validation.uppercase() == "INVALID"
 
     fun looksLikePairingLink(text: String): Boolean = text.trim().startsWith("wc:")

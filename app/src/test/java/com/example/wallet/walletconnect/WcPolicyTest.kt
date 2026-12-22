@@ -49,4 +49,17 @@ class WcPolicyTest {
         assertFalse(WcPolicy.looksLikePairingLink("https://example.com"))
         assertFalse(WcPolicy.looksLikePairingLink(""))
     }
+
+    @Test fun whatAConnectionSharesIsSummarised() {
+        assertEquals("nothing", WcPolicy.sharedSummary(emptyList()))
+        assertEquals("1 EVM network", WcPolicy.sharedSummary(listOf("eip155:1:0xabc")))
+        assertEquals("3 EVM networks and Solana", WcPolicy.sharedSummary(listOf("eip155:1:0x1", "eip155:56:0x1", "eip155:8453:0x1", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:abc")))
+        assertEquals("Solana", WcPolicy.sharedSummary(listOf("solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:abc")))
+    }
+
+    @Test fun solanaRequestsAreRecognised() {
+        assertTrue(WcPolicy.asksForSolana(listOf("eip155:56", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")))
+        assertFalse(WcPolicy.asksForSolana(listOf("eip155:56")))
+        assertFalse(WcPolicy.asksForSolana(emptyList()))
+    }
 }
