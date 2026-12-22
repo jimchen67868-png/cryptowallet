@@ -1316,7 +1316,7 @@ class WalletViewModel(
                     val fee = runCatching { provider.estimateFee(acc.address, d.to, amount) }.getOrNull()
                     return WcPrepared(
                         raw, provider.chain, "Send ${fmt(amount)} ${provider.chain.symbol}",
-                        head + "Send ${fmt(amount)} ${provider.chain.symbol} to:\n${d.to}\n\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the request itself; the wallet builds the transaction from them.",
+                        head + "Send ${fmt(amount)} ${provider.chain.symbol} to:\n${d.to}\n\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the request itself; the wallet builds the transaction from them.\n\nThis is a plain transfer. The wallet cannot check anything the app promises in return (for example a swap to another network): compare the address with the one the app shows you.",
                         WcAction.SendNative(d.to, amount)
                     ) to null
                 }
@@ -1331,7 +1331,7 @@ class WalletViewModel(
                     val fee = runCatching { provider.estimateTokenFee(acc.address, token, d.to, amount) }.getOrNull()
                     return WcPrepared(
                         raw, provider.chain, "Send ${fmt(amount)} ${info.symbol}",
-                        head + "Send ${fmt(amount)} ${info.symbol} to:\n${d.to}\n\nToken contract: ${info.address}\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the token call itself; the wallet builds the transfer from them.",
+                        head + "Send ${fmt(amount)} ${info.symbol} to:\n${d.to}\n\nToken contract: ${info.address}\nNetwork fee: ${fee?.let { "about ${fmt(it)} ${provider.chain.symbol}" } ?: "unknown until sent"}\n\nThe recipient and the amount were read from the token call itself; the wallet builds the transfer from them.\n\nThis is a plain transfer. The wallet cannot check anything the app promises in return (for example a swap to another network): compare the address with the one the app shows you.",
                         WcAction.SendToken(token, d.to, amount)
                     ) to null
                 }
