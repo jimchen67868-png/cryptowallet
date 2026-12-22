@@ -14,6 +14,7 @@ internal object ScreenMemory {
     fun encode(s: Screen): String? = when (s) {
         Screen.Home -> "home"
         Screen.NetworkSettings -> "network"
+        Screen.Connect -> "connect" // the WalletConnect page: a static page, safe to return to after leaving the app for the dApp and coming back
         is Screen.Receive -> "receive|${s.chain.name}"
         is Screen.Send -> "send|${s.chain.name}"
         is Screen.History -> if (s.staking) null else "history|${s.chain.name}"
@@ -34,6 +35,7 @@ internal object ScreenMemory {
         return when (parts[0]) {
             "home" -> if (chain == null) Screen.Home else null
             "network" -> if (chain == null) Screen.NetworkSettings else null
+            "connect" -> if (chain == null) Screen.Connect else null
             "receive" -> chain?.let { Screen.Receive(it) }
             "send" -> chain?.let { Screen.Send(it) }
             "history" -> chain?.let { Screen.History(it) }

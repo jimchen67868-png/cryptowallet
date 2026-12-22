@@ -10,7 +10,7 @@ class ScreenMemoryTest {
     private val now = 1_000_000_000L
 
     @Test fun safePagesRoundTrip() {
-        for (s in listOf(Screen.Home, Screen.NetworkSettings, Screen.Receive(Chain.BNB), Screen.Send(Chain.BASE), Screen.History(Chain.ETH),
+        for (s in listOf(Screen.Home, Screen.NetworkSettings, Screen.Connect, Screen.Receive(Chain.BNB), Screen.Send(Chain.BASE), Screen.History(Chain.ETH),
             Screen.Swap(Chain.ARB), Screen.Bridge(Chain.BNB))) {
             val code = ScreenMemory.encode(s)!!
             assertEquals(s, ScreenMemory.decode(code, now, now + 1000))
@@ -35,7 +35,7 @@ class ScreenMemoryTest {
         assertNull(ScreenMemory.decode(code, now, now + ScreenMemory.MAX_AGE_MS + 1))
         assertNull(ScreenMemory.decode(code, now, now - 1)) // clock went backwards
         assertNull(ScreenMemory.decode(null, now, now))
-        for (bad in listOf("", "bridge", "bridge|", "bridge|NOPE", "home|BNB", "network|BNB", "send|BNB|extra", "unknown|BNB", "locked", "showbackup", "|BNB")) {
+        for (bad in listOf("", "bridge", "bridge|", "bridge|NOPE", "home|BNB", "network|BNB", "connect|BNB", "send|BNB|extra", "unknown|BNB", "locked", "showbackup", "|BNB")) {
             assertNull(bad, ScreenMemory.decode(bad, now, now))
         }
     }
