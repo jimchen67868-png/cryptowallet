@@ -163,7 +163,7 @@ object WalletConnect {
                         sessionRequest.topic, sessionRequest.request.id, "Refused a $method request from $app: the request does not come from the website it claims.",
                         details = details(method, sessionRequest.chainId, sessionRequest.request.params)
                     )
-                method !in WcPolicy.METHODS ->
+                !WcPolicy.isQueuedMethod(method) ->
                     answerError(
                         sessionRequest.topic, sessionRequest.request.id, WcPolicy.refusedNotice(method, app),
                         details = details(method, sessionRequest.chainId, sessionRequest.request.params)
@@ -209,18 +209,28 @@ object WalletConnect {
     }
 
     /** Approves the pending connection with these (chain id, address) pairs. The addresses are public; nothing secret is involved. */
-    fun approve(accounts: List<Pair<Long, String>>) {
+    fun approve(accounts: List<Pair<Long, String>>, solana: List<Pair<String, String>> = emptyList()) {
         val p = proposal ?: return
-        if (accounts.isEmpty()) { notice = "This wallet has no EVM networks to offer right now."; return }
+        if (accounts.isEmpty() && solana.isEmpty()) { notice = "This wallet has no networks to offer right now."; return }
         try {
-            val supported = mapOf(
-                "eip155" to Wallet.Model.Namespace.Session(
+            val supported = LinkedHashMap<String, Wallet.Model.Namespace.Session>()
+            if (accounts.isNotEmpty()) {
+                supported["eip155"] = Wallet.Model.Namespace.Session(
                     chains = accounts.map { WcPolicy.chain(it.first) },
                     methods = WcPolicy.METHODS,
                     events = WcPolicy.EVENTS,
                     accounts = accounts.map { WcPolicy.account(it.first, it.second) }
                 )
-            )
+            }
+            if (solana.isNotEmpty()) {
+                // solana: the CAIP-2 chain (cluster) and this wallet's address on it; only the methods WcSolana can verify are announced
+                supported["solana"] = Wallet.Model.Namespace.Session(
+                    chains = solana.map { it.first },
+                    methods = WcPolicy.SOLANA_METHODS,
+                    events = emptyList(),
+                    accounts = solana.map { WcPolicy.solanaAccount(it.first, it.second) }
+                )
+            }
             val namespaces = WalletKit.generateApprovedNamespaces(p.sdk, supported)
             WalletKit.approveSession(
                 Wallet.Params.SessionApprove(p.sdk.proposerPublicKey, namespaces),

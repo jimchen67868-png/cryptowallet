@@ -145,6 +145,14 @@ interface ChainProvider {
     /** Fee of a contract call this wallet has verified (see walletconnect/WcUniswap.kt), in the native coin, or null if it cannot be estimated. */
     suspend fun estimateVerifiedCallFee(from: String, to: String, data: String, valueWei: java.math.BigInteger): BigDecimal? = null
 
+    /** Signs a Solana message (raw bytes, no prefix) with this account; returns the base58 signature. Only called with text the wallet has verified is readable. */
+    suspend fun signSolanaMessage(seed: ByteArray, message: ByteArray): String =
+        throw UnsupportedOperationException("Solana signing is not available for ${chain.label}")
+
+    /** Checks the transaction again (see walletconnect/WcSolana.kt), signs it, and sends it too if [send]. Returns the signature (the transaction id when sent). */
+    suspend fun signSolanaTransaction(seed: ByteArray, tx: ByteArray, send: Boolean): SolSigned =
+        throw UnsupportedOperationException("Solana signing is not available for ${chain.label}")
+
     /** Sends a wrap or unwrap of the network's coin after checking it again, byte for byte, right before signing (see walletconnect/WcWeth.kt). Returns the transaction hash. */
     suspend fun sendVerifiedWethCall(seed: ByteArray, to: String, data: String, valueWei: java.math.BigInteger): String =
         throw UnsupportedOperationException("Wrapping through apps is not available for ${chain.label}")
@@ -282,3 +290,6 @@ interface ChainProvider {
 
 /** A private key as text, with a plain description of the format. */
 class PrivateKeyExport(val format: String, val key: String)
+
+/** A signed Solana transaction: its base58 signature (the transaction id) and the whole signed transaction in base64. */
+class SolSigned(val signature: String, val signedTxBase64: String)

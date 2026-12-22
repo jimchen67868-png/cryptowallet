@@ -12,6 +12,19 @@ object WcPolicy {
     val METHODS = listOf("personal_sign", "eth_sendTransaction")
     val EVENTS = listOf("chainChanged", "accountsChanged")
 
+    /** Solana methods announced to apps (the signing methods of WalletConnect's Solana namespace); see [WcSolana] for what is accepted. */
+    val SOLANA_METHODS = listOf("solana_signMessage", "solana_signTransaction", "solana_signAndSendTransaction")
+
+    /** CAIP-2 ids of the Solana clusters: the first 32 characters of the genesis hash (mainnet is the one in WalletConnect's Solana documentation). */
+    const val SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+    const val SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+
+    fun solanaChain(testnet: Boolean): String = if (testnet) SOLANA_DEVNET else SOLANA_MAINNET
+    fun solanaAccount(chain: String, address: String): String = "$chain:$address"
+
+    /** A method that is queued for the user's approval; anything else is refused at once. */
+    fun isQueuedMethod(method: String): Boolean = method in METHODS || method in SOLANA_METHODS
+
     /** EIP-1193 "user rejected the request". */
     const val REJECT_CODE = 4001
     const val REJECT_MESSAGE = "This wallet does not support this request. It only signs plain coin and token transfers, readable text messages and one verified form of Uniswap swap (ETH for a token), each approved on the phone."

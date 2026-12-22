@@ -134,6 +134,11 @@ object WcTx {
         val bytes: ByteArray = if ((message.startsWith("0x") || message.startsWith("0X")) && hex.length % 2 == 0 && HEX.matches(hex.lowercase())) {
             ByteArray(hex.length / 2) { i -> hex.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
         } else message.toByteArray(Charsets.UTF_8)
+        return readableText(bytes)
+    }
+
+    /** The text rules shared by every message signature (EVM and Solana): non-empty, at most 8 KB, strict UTF-8, no control characters but newline, return, tab. */
+    fun readableText(bytes: ByteArray): SignDecoded {
         if (bytes.isEmpty()) return SignDecoded.Refused("The message is empty.")
         if (bytes.size > MAX_MESSAGE_BYTES) return SignDecoded.Refused("The message is longer than $MAX_MESSAGE_BYTES bytes.")
         val text = try {

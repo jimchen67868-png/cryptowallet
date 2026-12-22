@@ -639,7 +639,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("WalletConnect", style = MaterialTheme.typography.headlineSmall)
         Text("Status: ${wc.status}", style = MaterialTheme.typography.bodySmall)
-        Text("Apps you connect can see this wallet's addresses on ${vm.wcNetworkNames()}. They can ask for two things, and you approve each one with your fingerprint: a plain coin or token transfer (the recipient and amount are read from the request itself) and a readable text message to sign. Everything else is refused with a reason: token approvals, permits, swaps and other contract calls, typed data, raw transactions. Requests only reach you while this app is open; it locks when you leave it.")
+        Text("Apps you connect can see this wallet's addresses on ${vm.wcNetworkNames()}. They can ask for two things, and you approve each one with your fingerprint: a plain coin or token transfer (the recipient and amount are read from the request itself) and a readable text message to sign. Everything else is refused with a reason: token approvals, permits, swaps and other contract calls, typed data, raw transactions. On Solana, an app can ask for a readable text message or for a transaction that holds nothing but SOL transfers from you (plus compute-budget settings and memos); token transfers, swaps and every other program call are refused. Requests only reach you while this app is open; it locks when you leave it.")
         if (!wc.available) {
             Text(wc.status, color = MaterialTheme.colorScheme.error)
             Text("To turn it on: create a project at Reown's dashboard, copy its Project ID, add it as the GitHub Variable WALLETCONNECT_PROJECT_ID (Variables tab, not Secrets) and rebuild.", style = MaterialTheme.typography.bodySmall)
@@ -666,7 +666,7 @@ private fun ConnectScreen(vm: WalletViewModel) {
                     if (p.requestedChains.isNotEmpty()) Text("Asks for networks: ${p.requestedChains.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
                     Text("If you connect, the app sees your public addresses on ${vm.wcNetworkNames()}. It can only ask for plain transfers and text signatures, and each one needs your approval.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { wc.approve(vm.wcAccounts()) }) { Text("Connect") }
+                        Button(onClick = { wc.approve(vm.wcAccounts(), vm.wcSolanaAccounts()) }) { Text("Connect") }
                         OutlinedButton(onClick = wc::reject) { Text("Reject") }
                     }
                 }

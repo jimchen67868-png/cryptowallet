@@ -24,6 +24,8 @@ import com.example.wallet.chain.StakeQuote
 import com.example.wallet.chain.UnstakeQuote
 import com.example.wallet.walletconnect.WalletConnect
 import com.example.wallet.walletconnect.WcAction
+import com.example.wallet.walletconnect.WcPolicy
+import com.example.wallet.walletconnect.WcSolana
 import com.example.wallet.walletconnect.WcPrepared
 import com.example.wallet.walletconnect.WcTx
 import com.example.wallet.walletconnect.WcUniswap
@@ -1278,6 +1280,7 @@ class WalletViewModel(
 
     private suspend fun wcPrepare(raw: WalletConnect.Raw): Pair<WcPrepared?, String?> {
         wcMissingToken = null // only a refusal for this very request may offer to add a token
+        if (raw.method.startsWith("solana_")) return wcPrepareSolana(raw)
         val caip = raw.chain ?: return null to "The request does not say which network it is for."
         val chainId = (if (caip.startsWith("eip155:")) caip.removePrefix("eip155:").toLongOrNull() else null)
             ?: return null to "The request is for a network this wallet does not know ($caip)."
@@ -1336,6 +1339,47 @@ class WalletViewModel(
         }
         return null to "This wallet does not support the method ${raw.method}."
     }
+
+    /** A Solana request: a readable message, or a transaction made only of SOL transfers from the user, compute-budget settings and readable memos. */
+    private suspend fun wcPrepareSolana(raw: WalletConnect.Raw): Pair<WcPrepared?, String?> {
+        val provider = providers.firstOrNull { it.chain == Chain.SOL } ?: return null to "This wallet has no Solana account in the network set you are using now."
+        val acc = accounts.firstOrNull { it.chain == Chain.SOL } ?: return null to "This wallet has no Solana account yet."
+        val expected = WcPolicy.solanaChain(isTestnet)
+        if (raw.chain != expected) {
+            return null to "The request is for ${raw.chain ?: "an unknown network"}; this wallet is on ${if (isTestnet) "Solana devnet" else "Solana mainnet"} ($expected) in the network set you are using now."
+        }
+        val net = if (isTestnet) "Solana devnet" else "Solana mainnet"
+        val head = "From: ${raw.app}${if (raw.url.isNotBlank()) "\n${raw.url}" else ""}\n${raw.verification}\nNetwork: $net\nYour address: ${acc.address}\n\n"
+        when (raw.method) {
+            "solana_signMessage" -> when (val d = WcSolana.decodeSignMessage(raw.params, acc.address)) {
+                is WcTx.SignDecoded.Refused -> return null to d.reason
+                is WcTx.SignDecoded.Text -> return WcPrepared(
+                    raw, Chain.SOL, "Sign a message",
+                    head + "The app asks you to sign this text. No funds move, but a signature can prove you agreed to something, so only sign what you understand and expect.\n\n--- message ---\n${d.text}\n--- end ---",
+                    WcAction.SolSignText(d.bytes)
+                ) to null
+            }
+            "solana_signTransaction", "solana_signAndSendTransaction" -> when (val d = WcSolana.decodeTransaction(raw.params, acc.address)) {
+                is WcSolana.TxDecoded.Refused -> return null to d.reason
+                is WcSolana.TxDecoded.Ok -> {
+                    val send = raw.method == "solana_signAndSendTransaction"
+                    val lines = d.transfers.joinToString("\n\n") { "Send ${sol(it.lamports)} SOL to:\n${it.to}" }
+                    val total = d.transfers.sumOf { it.lamports }
+                    return WcPrepared(
+                        raw, Chain.SOL, if (d.transfers.size == 1) "Send ${sol(total)} SOL" else "Send ${sol(total)} SOL in ${d.transfers.size} transfers",
+                        head + lines + (d.memo?.let { "\n\nMemo: $it" } ?: "") +
+                            "\n\nNetwork fee: about ${sol(d.feeLamports)} SOL\n\n" +
+                            (if (send) "The wallet signs and sends this transaction." else "The wallet signs this transaction and hands it back; the app sends it.") +
+                            " The recipients and amounts were read from the transaction itself, which has nothing else in it.",
+                        WcAction.SolTransaction(d.tx, send)
+                    ) to null
+                }
+            }
+        }
+        return null to "This wallet does not support the method ${raw.method}."
+    }
+
+    private fun sol(lamports: Long): String = BigDecimal.valueOf(lamports).movePointLeft(9).stripTrailingZeros().toPlainString()
 
     /** Wrapping or unwrapping the network's coin: a plain, fully readable call to the pinned wrapped-coin contract. */
     private suspend fun wcPrepareWeth(
@@ -1447,14 +1491,26 @@ class WalletViewModel(
                     is WcAction.SignText -> provider.signPersonalMessage(s, a.bytes)
                     is WcAction.UniswapSwap -> provider.sendVerifiedSwap(s, a.router, a.dataHex, a.valueWei)
                     is WcAction.WethCall -> provider.sendVerifiedWethCall(s, a.to, a.dataHex, a.valueWei)
+                    is WcAction.SolSignText -> org.json.JSONObject().put("signature", provider.signSolanaMessage(s, a.bytes)).toString()
+                    is WcAction.SolTransaction -> {
+                        val x = provider.signSolanaTransaction(s, a.tx, a.send)
+                        val o = org.json.JSONObject().put("signature", x.signature)
+                        if (!a.send) o.put("transaction", x.signedTxBase64)
+                        o.toString()
+                    }
                 }
             }
             s.fill(0)
             sending = false
             r.onSuccess { result ->
                 WalletConnect.respondResult(p.raw, result)
-                message = if (p.action is WcAction.SignText) "Message signed for ${p.raw.app}."
-                else "Sent for ${p.raw.app}. Tx: $result"
+                message = when (val a = p.action) {
+                    is WcAction.SignText, is WcAction.SolSignText -> "Message signed for ${p.raw.app}."
+                    is WcAction.SolTransaction ->
+                        if (a.send) "Sent for ${p.raw.app}. Tx: ${org.json.JSONObject(result).optString("signature")}"
+                        else "Transaction signed for ${p.raw.app}; the app sends it."
+                    else -> "Sent for ${p.raw.app}. Tx: $result"
+                }
                 refreshBalances()
             }.onFailure { e ->
                 WalletConnect.respondFailure(p.raw, e.message ?: "The request failed")
@@ -1469,7 +1525,16 @@ class WalletViewModel(
         WalletConnect.rejectRequest(p.raw)
     }
 
-    fun wcNetworkNames(): String = providers.filter { it.evmChainId != null }.joinToString(", ") { it.chain.label }
+    /** The Solana account an app may see: the CAIP-2 chain of the active network set (mainnet or devnet) and this wallet's address on it. */
+    fun wcSolanaAccounts(): List<Pair<String, String>> {
+        val addr = accounts.firstOrNull { it.chain == Chain.SOL }?.address ?: return emptyList()
+        if (providers.none { it.chain == Chain.SOL }) return emptyList()
+        return listOf(WcPolicy.solanaChain(isTestnet) to addr)
+    }
+
+    fun wcNetworkNames(): String =
+        (providers.filter { it.evmChainId != null }.map { it.chain.label } + if (wcSolanaAccounts().isNotEmpty()) listOf("Solana (${if (isTestnet) "devnet" else "mainnet"})") else emptyList())
+            .joinToString(", ")
 
     // ---- staking (Ethereum mainnet, Lido) ----
 

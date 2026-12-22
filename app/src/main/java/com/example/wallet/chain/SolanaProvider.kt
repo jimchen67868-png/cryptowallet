@@ -541,6 +541,32 @@ class SolanaProvider(
 
     private fun lamportsToSol(l: Long) = BigDecimal.valueOf(l).movePointLeft(9).stripTrailingZeros().toPlainString()
 
+    override suspend fun signSolanaMessage(seed: ByteArray, message: ByteArray): String = withContext(Dispatchers.IO) {
+        val sk = privateKey(seed)
+        try {
+            Base58.encode(SolanaTx.sign(sk, publicKey(sk), message))
+        } finally {
+            sk.fill(0)
+        }
+    }
+
+    override suspend fun signSolanaTransaction(seed: ByteArray, tx: ByteArray, send: Boolean): SolSigned = withContext(Dispatchers.IO) {
+        val sk = privateKey(seed)
+        try {
+            val pk = publicKey(sk)
+            // verified again here, on the final bytes; what is signed is the message exactly as the app sent it, which the check read to its last byte
+            val v = com.example.wallet.walletconnect.WcSolana.verifyTransaction(tx, Base58.encode(pk))
+            if (v is com.example.wallet.walletconnect.WcSolana.TxDecoded.Refused) throw IllegalStateException(v.reason)
+            val signed = SolanaTx.signSwapTransaction(tx, sk, pk) // one signature slot: [count][signature][message]
+            val b64 = Base64.getEncoder().encodeToString(signed)
+            val signature = Base58.encode(signed.copyOfRange(1, 65))
+            if (send) SolSigned(rpc("sendTransaction", """["$b64",{"encoding":"base64"}]""").getString("result"), b64)
+            else SolSigned(signature, b64)
+        } finally {
+            sk.fill(0)
+        }
+    }
+
     /** Shared by SOL and SPL sends: blockhash, sign (single signer = payer), broadcast. */
     private fun signAndSend(sk: ByteArray, pk: ByteArray, ixs: List<SolIx>): String {
         val blockhash = Base58.decode(
