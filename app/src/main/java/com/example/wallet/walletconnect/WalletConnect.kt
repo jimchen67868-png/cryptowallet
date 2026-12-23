@@ -195,6 +195,18 @@ object WalletConnect {
         override fun onError(error: Wallet.Model.Error) { note("error: ${error.throwable.message}"); notice = "WalletConnect error: ${error.throwable.message}" }
     }
 
+    /** Pairing from a scanned or photographed QR code: only a `wc:` link is accepted; anything else a QR code can hold (a web address, a payment request) is refused. */
+    fun pairFromQr(text: String?, source: String) {
+        if (text == null) { notice = "No QR code could be read from the $source."; note("no QR code read from the $source"); return }
+        if (!WcPolicy.looksLikePairingLink(text)) {
+            notice = "That QR code is not a WalletConnect pairing code (it must contain a link that starts with wc:)."
+            note("QR code from the $source is not a WalletConnect link")
+            return
+        }
+        note("QR code read from the $source")
+        pair(text)
+    }
+
     /** Pairs with the app behind a `wc:` link it shows as text or QR code. The app's proposal then arrives in the delegate. */
     fun pair(uri: String) {
         note("pairing link received")

@@ -2,6 +2,7 @@ package com.example.wallet.ui
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -654,6 +655,28 @@ private fun ConnectScreen(vm: WalletViewModel) {
                 OutlinedButton(onClick = { clipboard.getText()?.text?.let { link = it } }) { Text("Paste") }
             }
             Button(onClick = { wc.pair(link); link = "" }, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+            val context = LocalContext.current
+            val scan = rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+                result.contents?.let { wc.pairFromQr(it, "camera") }
+            }
+            val pick = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+                uri?.let { vm.wcPairFromImage(context, it) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        scan.launch(
+                            com.journeyapps.barcodescanner.ScanOptions()
+                                .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                                .setPrompt("Scan the WalletConnect QR code")
+                                .setBeepEnabled(false)
+                                .setOrientationLocked(false)
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Scan QR") }
+                OutlinedButton(onClick = { pick.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("QR from photo") }
+            }
         }
 
         wc.proposal?.let { p ->

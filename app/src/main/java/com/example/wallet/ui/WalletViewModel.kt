@@ -1532,6 +1532,14 @@ class WalletViewModel(
         return listOf(WcPolicy.solanaChain(isTestnet) to addr)
     }
 
+    /** Reads the QR code in a picture the user chose and starts pairing with it. The picture is decoded off the main thread and not kept. */
+    fun wcPairFromImage(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch(guard) {
+            val text = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.example.wallet.walletconnect.WcQr.decodeUri(context, uri) }.getOrNull() }
+            WalletConnect.pairFromQr(text, "picture")
+        }
+    }
+
     fun wcNetworkNames(): String =
         (providers.filter { it.evmChainId != null }.map { it.chain.label } + if (wcSolanaAccounts().isNotEmpty()) listOf("Solana (${if (isTestnet) "devnet" else "mainnet"})") else emptyList())
             .joinToString(", ")

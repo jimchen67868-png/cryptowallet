@@ -96,6 +96,9 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1") // the only BouncyCastle provider on the classpath, see the exclude above
     implementation("org.web3j:core:4.9.8")      // BIP-39/32, secp256k1, Ethereum RPC + signing
     implementation("com.google.zxing:core:3.5.3") // QR codes
+    // Live camera scan of a WalletConnect QR code (an activity of its own that asks for the camera permission only when you tap Scan). Reading a QR from a photo
+    // needs no extra library and no permission: it uses zxing core above.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
     // The Android SDK jar only has stubs for org.json (they return null in unit tests), so use the real implementation.
