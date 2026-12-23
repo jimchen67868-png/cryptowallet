@@ -195,11 +195,35 @@ object WalletConnect {
         override fun onError(error: Wallet.Model.Error) { note("error: ${error.throwable.message}"); notice = "WalletConnect error: ${error.throwable.message}" }
     }
 
+    /** A message for the user about pairing (a QR code or shared text that could not be used), shown as a pop-up wherever the app is. */
+    var alert by mutableStateOf<String?>(null)
+        private set
+
+    fun clearAlert() { alert = null }
+
+    /** Pairing from text another app shared to this one: the first `wc:` link in it. */
+    fun pairFromSharedText(text: String?) {
+        val link = text?.let { WcPolicy.extractPairingLink(it) }
+        if (link == null) {
+            alert = "The text you shared has no WalletConnect link (it would start with wc:)."
+            note("shared text has no WalletConnect link")
+            return
+        }
+        note("WalletConnect link received from a shared text")
+        pair(link)
+    }
+
     /** Pairing from a scanned or photographed QR code: only a `wc:` link is accepted; anything else a QR code can hold (a web address, a payment request) is refused. */
     fun pairFromQr(text: String?, source: String) {
-        if (text == null) { notice = "No QR code could be read from the $source."; note("no QR code read from the $source"); return }
+        if (text == null) {
+            notice = "No QR code could be read from the $source."
+            alert = notice
+            note("no QR code read from the $source")
+            return
+        }
         if (!WcPolicy.looksLikePairingLink(text)) {
             notice = "That QR code is not a WalletConnect pairing code (it must contain a link that starts with wc:)."
+            alert = notice
             note("QR code from the $source is not a WalletConnect link")
             return
         }

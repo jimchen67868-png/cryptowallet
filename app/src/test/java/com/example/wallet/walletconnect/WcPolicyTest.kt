@@ -62,4 +62,14 @@ class WcPolicyTest {
         assertFalse(WcPolicy.asksForSolana(listOf("eip155:56")))
         assertFalse(WcPolicy.asksForSolana(emptyList()))
     }
+
+    @Test fun aLinkIsFoundInsideSharedText() {
+        val link = "wc:7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9@2?relay-protocol=irn&symKey=587d54"
+        assertEquals(link, WcPolicy.extractPairingLink(link))
+        assertEquals(link, WcPolicy.extractPairingLink("Connect with this: $link  (expires soon)"))
+        assertEquals(link, WcPolicy.extractPairingLink("line one\n$link\nline three"))
+        assertEquals(null, WcPolicy.extractPairingLink("no link here, just wc: alone"))
+        assertEquals(null, WcPolicy.extractPairingLink("https://example.com/wc:abc"))
+        assertEquals(null, WcPolicy.extractPairingLink(""))
+    }
 }

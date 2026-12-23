@@ -1,6 +1,8 @@
 package com.example.wallet
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -35,6 +37,25 @@ class MainActivity : FragmentActivity() {
 
     fun pickBackupFileToOpen() = backupOpener.launch(arrayOf("*/*"))
 
+    // WalletConnect QR: registered here for the same reason as the backup pickers (the app locks while the camera or the chooser is open).
+    private val qrScanner = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+        result.contents?.let { com.example.wallet.walletconnect.WalletConnect.pairFromQr(it, "camera") }
+    }
+
+    fun scanWalletConnectQr() = qrScanner.launch(
+        com.journeyapps.barcodescanner.ScanOptions()
+            .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+            .setPrompt("Scan the WalletConnect QR code")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+    )
+
+    private val qrImagePicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri -> uri?.let { vm.wcPairFromImage(this, it) } }
+
+    fun pickWalletConnectQrImage() = qrImagePicker.launch("image/*")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Block screenshots, screen recording and the recents thumbnail.
@@ -47,12 +68,31 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    // A wc: link opened from a browser or another app starts pairing; the app's connection request then shows on the WalletConnect page after unlocking.
+    // Things other apps hand to this one, all of which only START a WalletConnect pairing (the connection request still has to be approved on the WalletConnect
+    // page): a wc: link opened from a browser, a picture shared to this app (a screenshot or photo of the QR code), or text that contains a wc: link.
     private fun handleWalletConnectLink(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (uri.scheme == "wc") {
-            com.example.wallet.walletconnect.WalletConnect.pair(uri.toString())
-            intent?.data = null // handle each link once
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                if (uri.scheme == "wc") {
+                    com.example.wallet.walletconnect.WalletConnect.pair(uri.toString())
+                    intent.data = null // handle each link once
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val type = intent.type ?: return
+                if (type.startsWith("image/")) {
+                    val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                    if (uri != null) vm.wcPairFromImage(this, uri)
+                    intent.removeExtra(Intent.EXTRA_STREAM)
+                } else if (type == "text/plain") {
+                    com.example.wallet.walletconnect.WalletConnect.pairFromSharedText(intent.getStringExtra(Intent.EXTRA_TEXT))
+                    intent.removeExtra(Intent.EXTRA_TEXT)
+                }
+                intent.action = null // handle each share once
+            }
         }
     }
 

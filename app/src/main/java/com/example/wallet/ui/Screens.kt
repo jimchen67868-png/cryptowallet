@@ -2,7 +2,6 @@ package com.example.wallet.ui
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,7 +99,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 is Screen.Bridge -> BridgeScreen(vm, activity, s.chain, s.from)
                 is Screen.Stake -> StakeScreen(vm, activity, s.chain)
                 Screen.NetworkSettings -> NetworkScreen(vm)
-                Screen.Connect -> ConnectScreen(vm)
+                Screen.Connect -> ConnectScreen(vm, activity)
                 Screen.MainnetWarning -> MainnetWarningScreen(vm)
             }
             // a connection request that arrives while the user is on Home opens the WalletConnect page; signing requests are pumped once unlocked
@@ -109,6 +108,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
             LaunchedEffect(com.example.wallet.walletconnect.WalletConnect.queue.size, vm.screen, vm.wcPrepared) { vm.wcPump() }
             WcRequestDialog(vm, activity)
             WcRefusalDialog(vm)
+            WcAlertDialog()
             ArrivalSwapDialog(vm, activity)
             BackupFileDialogs(vm, activity)
             CrashDialog()
@@ -586,6 +586,19 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     }
 }
 
+/** A short message about pairing (an unusable QR code or shared text), shown wherever the app is. */
+@Composable
+private fun WcAlertDialog() {
+    val wc = com.example.wallet.walletconnect.WalletConnect
+    val text = wc.alert ?: return
+    AlertDialog(
+        onDismissRequest = wc::clearAlert,
+        title = { Text("WalletConnect") },
+        text = { Text(text, style = MaterialTheme.typography.bodySmall) },
+        confirmButton = { TextButton(onClick = wc::clearAlert) { Text("OK") } }
+    )
+}
+
 /** Tells the user that a request from a connected app was refused and why, so a refusal is never a silent nothing. */
 @Composable
 private fun WcRefusalDialog(vm: WalletViewModel) {
@@ -631,7 +644,7 @@ private fun WcRequestDialog(vm: WalletViewModel, activity: FragmentActivity) {
 }
 
 @Composable
-private fun ConnectScreen(vm: WalletViewModel) {
+private fun ConnectScreen(vm: WalletViewModel, activity: FragmentActivity) {
     val wc = com.example.wallet.walletconnect.WalletConnect
     var link by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
@@ -655,27 +668,10 @@ private fun ConnectScreen(vm: WalletViewModel) {
                 OutlinedButton(onClick = { clipboard.getText()?.text?.let { link = it } }) { Text("Paste") }
             }
             Button(onClick = { wc.pair(link); link = "" }, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Connect") }
-            val context = LocalContext.current
-            val scan = rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
-                result.contents?.let { wc.pairFromQr(it, "camera") }
-            }
-            val pick = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-                uri?.let { vm.wcPairFromImage(context, it) }
-            }
+            // the pickers live in MainActivity: the app locks when the camera or the chooser opens, which removes this page, and a result registered here would be lost
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        scan.launch(
-                            com.journeyapps.barcodescanner.ScanOptions()
-                                .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
-                                .setPrompt("Scan the WalletConnect QR code")
-                                .setBeepEnabled(false)
-                                .setOrientationLocked(false)
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Scan QR") }
-                OutlinedButton(onClick = { pick.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("QR from photo") }
+                OutlinedButton(onClick = { (activity as? com.example.wallet.MainActivity)?.scanWalletConnectQr() }, modifier = Modifier.weight(1f)) { Text("Scan QR") }
+                OutlinedButton(onClick = { (activity as? com.example.wallet.MainActivity)?.pickWalletConnectQrImage() }, modifier = Modifier.weight(1f)) { Text("QR from photo") }
             }
         }
 

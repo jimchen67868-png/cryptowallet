@@ -58,4 +58,9 @@ object WcPolicy {
     fun isWarning(validation: String): Boolean = validation.uppercase() == "INVALID"
 
     fun looksLikePairingLink(text: String): Boolean = text.trim().startsWith("wc:")
+
+    private val LINK = Regex("""wc:[^\s"'<>]+""")
+
+    /** The first `wc:` link inside a piece of shared text (a chat message or a page that says "connect with ..."), or null. A pairing link has no spaces. */
+    fun extractPairingLink(text: String): String? = LINK.find(text)?.value?.takeIf { it.length > 8 }
 }
