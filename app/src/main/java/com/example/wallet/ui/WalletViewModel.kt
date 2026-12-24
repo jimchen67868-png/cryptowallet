@@ -979,7 +979,7 @@ class WalletViewModel(
         val balance = from?.balance ?: acc.balance
         // Not enough balance: still fetch the quote so it can be looked at, but it is a preview only and cannot be confirmed.
         val shortfall = if (balance != null && amount > balance)
-            "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent."
+            "NOT ENOUGH BALANCE: you have ${balance.stripTrailingZeros().toPlainString()} ${fromAsset.symbol} and this needs ${amount.stripTrailingZeros().toPlainString()}. This is a preview only; nothing can be sent. The network fee shown may be a typical figure."
         else null
         // An unpriced token is checked on the quote instead (valued by what it would be bridged to).
         if (priceOf(chain, from?.id) != null) limitError(chain, from?.id, amount)?.let { message = it; return }

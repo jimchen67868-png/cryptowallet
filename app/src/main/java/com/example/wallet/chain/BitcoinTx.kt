@@ -148,6 +148,10 @@ object CoinSelection {
     fun vsize(inputs: Int, destScriptSize: Int, withChange: Boolean, extraBytes: Int = 0): Int =
         11 + 68 * inputs + (9 + destScriptSize) + (if (withChange) 31 else 0) + extraBytes
 
+    /** The fee of a transaction with [inputs] inputs, the destination output, a change output and [extraBytes], for showing a preview when no coin selection is possible. */
+    fun estimateFee(inputs: Int, destScriptSize: Int, feeRate: Double, extraBytes: Int = 0): Long =
+        ceil(feeRate * vsize(inputs, destScriptSize, true, extraBytes)).toLong()
+
     /** [extraBytes]: size of additional zero-value outputs, e.g. [BitcoinTx.opReturnOutputBytes]. */
     fun select(utxos: List<Utxo>, sats: Long, destScriptSize: Int, feeRate: Double, dust: Long = DUST, extraBytes: Int = 0): Plan {
         require(sats > 0) { "Amount must be positive" }

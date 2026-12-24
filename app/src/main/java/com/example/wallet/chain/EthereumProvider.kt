@@ -1270,7 +1270,17 @@ class EthereumProvider(
             val call = thorCall(plan)
             val needsApproval = token != null && allowance(token, user, plan.router) < call.raw
             // A token that is not approved yet can't be simulated: use a typical figure for the display, the real call is simulated before sending.
-            val gas = if (needsApproval) BigInteger.valueOf(250_000) else gasForCall(user, plan.router, call.value, call.data)
+            // Too little of the coin or token for the deposit: the node refuses to simulate it, so the quote is a preview with a stand-in fee (a 1 wei
+            // deposit for the coin when there is some ETH, else the typical figure), which the screen marks as impossible to send. The send simulates the real call.
+            val short = if (token == null) web3.ethGetBalance(user, org.web3j.protocol.core.DefaultBlockParameterName.LATEST).send().balance < call.value
+            else balanceOf(token, user) < call.raw
+            val typicalGas = BigInteger.valueOf(250_000)
+            val gas = when {
+                needsApproval -> typicalGas
+                short && token == null -> runCatching { gasForCall(user, plan.router, BigInteger.ONE, call.data) }.getOrDefault(typicalGas)
+                short -> typicalGas
+                else -> gasForCall(user, plan.router, call.value, call.data)
+            }
             val gasPrice = web3.ethGasPrice().send().gasPrice
             t.toBridgeQuote(plan, from, gas.multiply(gasPrice), 18, needsApproval)
         }

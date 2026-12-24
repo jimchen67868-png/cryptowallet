@@ -137,7 +137,7 @@ class TronProvider(
         withContext(Dispatchers.IO) { TronFee.sunToTrx(transferFeeSun(address, to, toSun(amount), null)) }
 
     /** Fee in sun for a TRX transfer (bandwidth, account creation, memo). Throws if the balance can't cover amount + fee. */
-    private fun transferFeeSun(address: String, to: String, sun: Long, memo: ByteArray?): Long {
+    private fun transferFeeSun(address: String, to: String, sun: Long, memo: ByteArray?, requireFunds: Boolean = true): Long {
         val dest = TronAddress.decode(to) ?: throw IllegalArgumentException("Invalid address")
         val p = chainParams()
         val res = resources(address)
@@ -148,7 +148,7 @@ class TronProvider(
         if (isInactive(to)) fee += p.createAccountSun
         if (memo != null && memo.isNotEmpty()) fee += p.memoSun
         val balance = TronParse.trxBalanceSun(account(address))
-        if (balance < sun + fee) throw IllegalStateException("Insufficient TRX (amount + network fee of about ${TronFee.sunToTrx(fee).toPlainString()} TRX)")
+        if (requireFunds && balance < sun + fee) throw IllegalStateException("Insufficient TRX (amount + network fee of about ${TronFee.sunToTrx(fee).toPlainString()} TRX)")
         return fee
     }
 
@@ -238,7 +238,8 @@ class TronProvider(
         val sun = toSun(amount)
         val plan = t.plan(chain, dest, destAddress, BigInteger.valueOf(sun).multiply(BigInteger.valueOf(100))) // 1e8 units
         TronAddress.decode(plan.vault) ?: throw IllegalStateException("THORChain gave an address this wallet can't pay")
-        val fee = transferFeeSun(userAddress, plan.vault, sun, plan.memo.toByteArray(Charsets.US_ASCII))
+        // requireFunds = false: with too little TRX the quote still comes back as a preview that cannot be sent (the dry run and the send check the funds)
+        val fee = transferFeeSun(userAddress, plan.vault, sun, plan.memo.toByteArray(Charsets.US_ASCII), requireFunds = false)
         t.toBridgeQuote(plan, from, BigInteger.valueOf(fee), nativeDecimals)
     }
 

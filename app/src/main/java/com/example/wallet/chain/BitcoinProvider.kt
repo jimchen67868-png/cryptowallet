@@ -216,7 +216,16 @@ class BitcoinProvider(
         val plan = t.plan(chain, dest, destAddress, BigInteger.valueOf(sats))
         val vaultScript = scriptForAddress(plan.vault) ?: throw IllegalStateException("THORChain gave an address this wallet can't pay")
         val memo = plan.memo.toByteArray(Charsets.US_ASCII)
-        val fee = CoinSelection.select(fetchUtxos(userAddress), sats, vaultScript.size, feeRate(), dust, BitcoinTx.opReturnOutputBytes(memo)).fee
+        val utxos = fetchUtxos(userAddress)
+        val rate = feeRate()
+        val extra = BitcoinTx.opReturnOutputBytes(memo)
+        val fee = try {
+            CoinSelection.select(utxos, sats, vaultScript.size, rate, dust, extra).fee
+        } catch (e: IllegalStateException) {
+            // Not enough coins for amount plus fee (or none confirmed): the quote still comes back so the screen can show it as a preview that cannot be sent,
+            // with the fee of a one-input transaction. Sending re-runs the real coin selection and fails closed.
+            CoinSelection.estimateFee(1, vaultScript.size, rate, extra)
+        }
         t.toBridgeQuote(plan, from, BigInteger.valueOf(fee), nativeDecimals)
     }
 
