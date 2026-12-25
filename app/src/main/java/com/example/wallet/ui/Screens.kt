@@ -95,7 +95,7 @@ fun WalletRoot(vm: WalletViewModel, activity: FragmentActivity) {
                 is Screen.Receive -> ReceiveScreen(vm, s.chain)
                 is Screen.Send -> SendScreen(vm, activity, s.chain, s.token)
                 is Screen.History -> HistoryScreen(vm, s.chain, s.staking)
-                is Screen.Swap -> SwapScreen(vm, activity, s.chain, s.from)
+                is Screen.Swap -> SwapScreen(vm, activity, s.chain, s.from, s.toSymbol)
                 is Screen.Bridge -> BridgeScreen(vm, activity, s.chain, s.from)
                 is Screen.Stake -> StakeScreen(vm, activity, s.chain)
                 Screen.NetworkSettings -> NetworkScreen(vm)
@@ -506,6 +506,10 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 if (prov.supportsStaking && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
+                                // Solana: liquid staking through the Jupiter swap, into JitoSOL
+                                if (acc.chain == Chain.SOL && prov.supportsSwap && vm.network == Network.MAINNET) {
+                                    TextButton(onClick = { vm.goTo(Screen.Swap(Chain.SOL, null, "JitoSOL")) }) { Text("Stake") }
+                                }
                                 TextButton(onClick = { vm.openHistory(acc.chain) }) { Text("History") }
                             }
                         }
@@ -549,6 +553,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                         TextButton(onClick = { vm.addToken(acc.chain, t.id) }, enabled = !vm.sending) { Text("Trust") }
                                         TextButton(onClick = { vm.removeToken(acc.chain, t.id) }) { Text("Hide") }
                                     } else {
+                                    if (acc.chain == Chain.SOL && t.symbol in setOf("JitoSOL", "mSOL") && vm.providers.first { it.chain == acc.chain }.supportsSwap) {
+                                        TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "SOL")) }) { Text("Unstake") }
+                                    }
                                     if (vm.providers.first { it.chain == acc.chain }.supportsSwap) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t)) }) { Text("Swap") }
                                     }
@@ -925,16 +932,25 @@ private fun MainnetWarningScreen(vm: WalletViewModel) {
 }
 
 @Composable
-private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain, from: TokenBalance?) {
+private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain, from: TokenBalance?, toSymbol: String? = null) {
     val provider = vm.providers.first { it.chain == chain }
     val fromSymbol = from?.symbol ?: chain.symbol
     val options = provider.swapAssets().filter { it.id?.lowercase() != from?.id?.lowercase() }
-    var toIndex by remember { mutableStateOf(0) }
+    var toIndex by remember(toSymbol) { mutableStateOf(options.indexOfFirst { it.symbol == toSymbol }.coerceAtLeast(0)) }
     var amount by remember { mutableStateOf("") }
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Swap on ${chain.label}", style = MaterialTheme.typography.headlineSmall)
+        val lsts = setOf("JitoSOL", "mSOL")
+        val staking = chain == Chain.SOL && from == null && toSymbol in lsts
+        val unstaking = chain == Chain.SOL && from != null && from.symbol in lsts && toSymbol == "SOL"
+        Text(if (staking) "Stake SOL" else if (unstaking) "Unstake ${from?.symbol}" else "Swap on ${chain.label}", style = MaterialTheme.typography.headlineSmall)
+        if (staking) {
+            Text("Staking SOL here means swapping it for a liquid staking token, JitoSOL or mSOL. The token stays in your wallet and gains value against SOL as the staking rewards build up, and you can swap it back to SOL at any time. This is a market swap on Jupiter at the current price, not a deposit into the staking pool itself: the rate can differ a little from the pool's own rate, each swap has a network fee, and the token carries the smart-contract risk of its protocol (Jito or Marinade).", style = MaterialTheme.typography.bodySmall)
+        }
+        if (unstaking) {
+            Text("Unstaking here swaps the token back to SOL on Jupiter at the current market price. It is immediate, but it is not the staking pool's own redemption rate, and the swap has a network fee.", style = MaterialTheme.typography.bodySmall)
+        }
         Text("From: $fromSymbol" + (available?.let { "  (available ${it.plain()})" } ?: ""))
         Text("To:")
         options.forEachIndexed { i, o ->

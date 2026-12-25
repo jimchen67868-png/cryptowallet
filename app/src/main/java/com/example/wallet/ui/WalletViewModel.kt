@@ -103,7 +103,8 @@ sealed interface Screen {
     data class Send(val chain: Chain, val token: TokenBalance? = null) : Screen
     /** [staking]: the history of the network staking happens on (Hoodi on testnet) instead of the wallet's own network. */
     data class History(val chain: Chain, val staking: Boolean = false) : Screen
-    data class Swap(val chain: Chain, val from: TokenBalance? = null) : Screen
+    /** [toSymbol]: preselects the token to swap into (used by Stake and Unstake on Solana). */
+    data class Swap(val chain: Chain, val from: TokenBalance? = null, val toSymbol: String? = null) : Screen
     data class Bridge(val chain: Chain, val from: TokenBalance? = null) : Screen
     data class Stake(val chain: Chain) : Screen
     object NetworkSettings : Screen

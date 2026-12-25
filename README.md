@@ -511,3 +511,9 @@ The Solana namespace is announced next to the EVM one (`solana:5eykt4UsFv8P8NJdT
 ### Pairing by QR code
 
 On the WalletConnect page: **Scan QR** opens a camera scanner (the `zxing-android-embedded` library; Android asks for the camera permission only when you tap it) and **QR from photo** reads a picture or screenshot you choose (zxing core, no permission, the picture is decoded on the phone and not kept). Either way only text that starts with `wc:` is accepted; any other QR code (a web address, a payment request) is refused with a message. The connection request still has to be approved on the page.
+
+### Staking
+
+- **Ethereum (mainnet and Hoodi testnet):** Lido (`Stake` button on the Ethereum card): stake ETH for stETH with the pinned Lido contract, unstake through Lido's withdrawal queue (request, wait for finalization, claim). See `chain/Lido.kt`.
+- **Solana (mainnet):** liquid staking through the existing Jupiter swap: `Stake` on the Solana card opens the swap with JitoSOL preselected (mSOL is the other choice in the list), and `Unstake` on a JitoSOL or mSOL row swaps back to SOL. It is a market swap, not a deposit into the staking pool, so the rate can differ from the pool's own; the Jupiter swap guard and simulation apply as for every Solana swap. The mints are `J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn` (JitoSOL) and `mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So` (mSOL), 9 decimals; confirmed by several independent sources, not from Jito's or Marinade's own pages.
+- **Not available:** Bitcoin and Litecoin have no staking. Tron (Stake 2.0 freeze and vote), BNB Chain, Polygon, Rocket Pool and staking-style yield on tokens are not built.
