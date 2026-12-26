@@ -1272,8 +1272,134 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     }
 }
 
+/** Ethereum staking: a choice of protocol, then that protocol's own page. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    var rocket by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!rocket) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Lido (stETH)") }
+            else OutlinedButton(onClick = { rocket = false }, modifier = Modifier.weight(1f)) { Text("Lido (stETH)") }
+            if (rocket) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Rocket Pool (rETH)") }
+            else OutlinedButton(onClick = { rocket = true }, modifier = Modifier.weight(1f)) { Text("Rocket Pool (rETH)") }
+        }
+        Box(Modifier.weight(1f)) {
+            if (rocket) RocketPoolScreen(vm, activity, chain) else LidoStakeScreen(vm, activity, chain)
+        }
+    }
+}
+
+@Composable
+private fun RocketPoolScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    var amount by remember { mutableStateOf("") }
+    var burnAmount by remember { mutableStateOf("") }
+    val mainnet = vm.network == Network.MAINNET
+    val netName = vm.providers.first { it.chain == chain }.stakeNetworkName ?: chain.label
+    LaunchedEffect(chain) { vm.loadRocket(chain) }
+    val rb = vm.rocketBalances
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Stake ETH with Rocket Pool ($netName)", style = MaterialTheme.typography.headlineSmall)
+        if (!mainnet) Text("TEST NETWORK: Rocket Pool's testnet is Hoodi, so this page uses your Hoodi balance, not your Sepolia one. Test coins have no value.")
+        Text("You deposit ETH into Rocket Pool and get rETH at your own address. One rETH is worth more than one ETH and grows slowly as staking rewards build up, so you hold the same stake as a token.")
+        Text("Before you stake:", style = MaterialTheme.typography.titleSmall)
+        Text("• rETH is not ETH. It can trade a little below or above its redemption value on exchanges, and a bug in Rocket Pool's contracts could lose funds.")
+        Text("• Rocket Pool can cap or pause deposits, and a minimum deposit applies. The wallet checks this with the contract before showing a review.")
+        Text("• To get ETH back, this wallet burns your rETH in the rETH contract. That works at once while the contract holds enough ETH; if it doesn't, you can redeem less, wait, or sell the rETH on an exchange.")
+        Text("Your ETH on $netName: ${vm.stakeEthBalance?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your rETH: ${rb?.reth?.stripTrailingZeros()?.toPlainString() ?: "…"}")
+        rb?.ethPerReth?.let { Text("1 rETH is worth ${it.stripTrailingZeros().toPlainString()} ETH at the contract's rate.", style = MaterialTheme.typography.bodySmall) }
+        rb?.collateralEth?.let { Text("The rETH contract can pay out up to ${it.stripTrailingZeros().toPlainString()} ETH right now.", style = MaterialTheme.typography.bodySmall) }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = amount, onValueChange = { amount = it },
+                label = { Text("Amount (ETH)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { vm.fillMaxRocketStake(chain) { amount = it } }, enabled = !vm.sending) { Text("Max") }
+        }
+        if (vm.sending) CircularProgressIndicator()
+        Button(onClick = { vm.requestRocketStakeQuote(chain, amount) }, enabled = !vm.sending && amount.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Review") }
+
+        vm.pendingRocketStake?.let { q ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (mainnet) "Confirm MAINNET staking with Rocket Pool" else "Confirm TESTNET staking with Rocket Pool (${q.networkName})", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Deposit ${q.amount.stripTrailingZeros().toPlainString()} ETH with Rocket Pool.\n\n" +
+                            "Deposit contract: ${q.contract}\n(read from Rocket Pool's RocketStorage, which is pinned in this wallet)\n\n" +
+                            "You receive: about ${java.math.BigDecimal(q.expectedOutWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${q.outSymbol}, at your own address ${q.user}\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH${if (q.feeRough) " (rough estimate, your balance is below the amount)" else ""}\n\n" +
+                            "This cannot be undone. You can redeem rETH for ETH here while the rETH contract holds enough ETH.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmRocketStake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Stake") }
+                        OutlinedButton(onClick = vm::dryRunRocketStake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelRocketStake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text("Redeem rETH for ETH", style = MaterialTheme.typography.titleMedium)
+        Text("Burns your rETH in the rETH contract, which pays the ETH to your address at its current rate. No waiting, but only while the contract holds enough ETH.")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = burnAmount, onValueChange = { burnAmount = it },
+                label = { Text("Amount (rETH)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { rb?.let { burnAmount = it.reth.stripTrailingZeros().toPlainString() } },
+                enabled = !vm.sending && rb != null && rb.reth.signum() > 0
+            ) { Text("Max") }
+        }
+        Button(onClick = { vm.requestRocketUnstakeQuote(chain, burnAmount) }, enabled = !vm.sending && burnAmount.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Review redemption") }
+
+        vm.pendingRocketBurn?.let { q ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (mainnet) "Confirm MAINNET redemption" else "Confirm TESTNET redemption (${q.networkName})", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Burn ${q.amount.stripTrailingZeros().toPlainString()} rETH for about ${java.math.BigDecimal(q.expectedEthWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ETH.\n\n" +
+                            "To: ${q.reth}\n(the rETH token contract, pinned in this wallet)\n\n" +
+                            "The ETH is paid to your own address ${q.user}; the call has no recipient field.\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} ETH\n\n" +
+                            "This cannot be undone.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmRocketUnstake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Redeem") }
+                        OutlinedButton(onClick = vm::dryRunRocketUnstake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelRocketUnstake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { vm.cancelRocketStake(); vm.cancelRocketUnstake(); vm.back() }) { Text("Back") }
+    }
+
+    vm.dryRunReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = vm::closeDryRun,
+            title = { Text("Dry run") },
+            text = { Text(report, modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = vm::closeDryRun) { Text("OK") } },
+            dismissButton = { val cb = LocalClipboardManager.current; TextButton(onClick = { cb.setText(AnnotatedString(report)) }) { Text("Copy") } }
+        )
+    }
+}
+
+@Composable
+private fun LidoStakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
     var amount by remember { mutableStateOf("") }
     val mainnet = vm.network == Network.MAINNET
     val netName = vm.providers.first { it.chain == chain }.stakeNetworkName ?: chain.label

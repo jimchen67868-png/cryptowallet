@@ -20,6 +20,8 @@ import com.example.wallet.chain.RelayTestnet
 import com.example.wallet.chain.TestnetRoutes
 import com.example.wallet.chain.ChainProvider
 import com.example.wallet.chain.BridgeQuote
+import com.example.wallet.chain.RocketBalances
+import com.example.wallet.chain.RocketBurnQuote
 import com.example.wallet.chain.StakeQuote
 import com.example.wallet.chain.UnstakeQuote
 import com.example.wallet.walletconnect.WalletConnect
@@ -247,7 +249,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -688,6 +690,9 @@ class WalletViewModel(
         pendingUnstake = null
         pendingClaim = null
         wcPrepared = null // the request stays queued and comes back after the next unlock
+        pendingRocketStake = null
+        pendingRocketBurn = null
+        rocketBalances = null
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -736,6 +741,9 @@ class WalletViewModel(
         pendingUnstake = null
         pendingClaim = null
         wcPrepared = null // the request stays queued and comes back after the next unlock
+        pendingRocketStake = null
+        pendingRocketBurn = null
+        rocketBalances = null
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -1601,6 +1609,147 @@ class WalletViewModel(
                 }
                 .onFailure { message = it.message ?: "Could not read your balance" }
             sending = false
+        }
+    }
+
+    // ---- Rocket Pool (ETH to rETH, rETH to ETH) ----
+
+    var rocketBalances by mutableStateOf<RocketBalances?>(null)
+        private set
+    var pendingRocketStake by mutableStateOf<StakeQuote?>(null)
+        private set
+    var pendingRocketBurn by mutableStateOf<RocketBurnQuote?>(null)
+        private set
+
+    fun loadRocket(chain: Chain) {
+        val prov = netProvider(chain)
+        if (!prov.supportsStaking) return
+        val addr = accounts.firstOrNull { it.chain == chain }?.address ?: return
+        viewModelScope.launch(guard) {
+            rocketBalances = runCatching { prov.rocketBalances(addr) }.getOrNull()
+            stakeEthBalance = runCatching { prov.stakeEthBalance(addr) }.getOrNull()
+        }
+    }
+
+    fun requestRocketStakeQuote(chain: Chain, amountText: String) {
+        val provider = netProvider(chain)
+        if (!provider.supportsStaking) { message = "Rocket Pool is not available on this network"; return }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val amount = com.example.wallet.data.AmountParser.parse(amountText)
+        if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
+        limitError(chain, null, amount)?.let { message = it; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.quoteRocketStake(acc.address, amount) }
+                .onSuccess { pendingRocketStake = it }
+                .onFailure { message = it.message ?: "Could not get a Rocket Pool quote" }
+            sending = false
+        }
+    }
+
+    fun cancelRocketStake() { pendingRocketStake = null }
+
+    fun dryRunRocketStake() {
+        val q = pendingRocketStake ?: return
+        val addr = accounts.firstOrNull { it.chain == q.chain }?.address ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            dryRunReport = runCatching { netProvider(q.chain).dryRunRocketStake(addr, q) }
+                .getOrElse { "DRY RUN FAILED. Nothing was sent.\n\n${it.message ?: it.javaClass.simpleName}" }
+            sending = false
+        }
+    }
+
+    fun confirmRocketStake(activity: FragmentActivity) {
+        val q = pendingRocketStake ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
+        pendingRocketStake = null
+        val provider = netProvider(q.chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm staking with Rocket Pool")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            limitError(q.chain, null, q.amount)?.let { message = it; s.fill(0); return@launch }
+            sending = true
+            val r = runCatching { provider.executeRocketStake(s, q) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Stake submitted on ${q.networkName}. Tx: $it\n${q.explorerTxUrl}$it\nYour ${q.outSymbol} shows on the Rocket Pool page once the transaction is confirmed (about a minute)."
+                loadRocket(q.chain)
+                refreshBalances()
+            }.onFailure { message = "Staking failed: ${it.message}" }
+        }
+    }
+
+    fun fillMaxRocketStake(chain: Chain, onResult: (String) -> Unit) {
+        val provider = netProvider(chain)
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        if (!provider.supportsStaking) return
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.maxRocketStakeAmount(acc.address) }
+                .onSuccess { v ->
+                    if (v == null || v.signum() <= 0) message = "Not enough ETH to deposit after the network fee"
+                    else onResult(v.stripTrailingZeros().toPlainString())
+                }
+                .onFailure { message = it.message ?: "Could not work out the maximum" }
+            sending = false
+        }
+    }
+
+    fun requestRocketUnstakeQuote(chain: Chain, amountText: String) {
+        val provider = netProvider(chain)
+        if (!provider.supportsStaking) { message = "Rocket Pool is not available on this network"; return }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val amount = com.example.wallet.data.AmountParser.parse(amountText)
+        if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.quoteRocketUnstake(acc.address, amount) }
+                .onSuccess { pendingRocketBurn = it }
+                .onFailure { message = it.message ?: "Could not get a redemption quote" }
+            sending = false
+        }
+    }
+
+    fun cancelRocketUnstake() { pendingRocketBurn = null }
+
+    fun dryRunRocketUnstake() {
+        val q = pendingRocketBurn ?: return
+        val addr = accounts.firstOrNull { it.chain == q.chain }?.address ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            dryRunReport = runCatching { netProvider(q.chain).dryRunRocketUnstake(addr, q) }
+                .getOrElse { "DRY RUN FAILED. Nothing was sent.\n\n${it.message ?: it.javaClass.simpleName}" }
+            sending = false
+        }
+    }
+
+    fun confirmRocketUnstake(activity: FragmentActivity) {
+        val q = pendingRocketBurn ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
+        pendingRocketBurn = null
+        val provider = netProvider(q.chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm redeeming rETH")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.executeRocketUnstake(s, q) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Redemption submitted on ${q.networkName}. Tx: $it\n${q.explorerTxUrl}$it\nThe ETH arrives at your address once the transaction is confirmed."
+                loadRocket(q.chain)
+                refreshBalances()
+            }.onFailure { message = "Redemption failed: ${it.message}" }
         }
     }
 

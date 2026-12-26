@@ -177,6 +177,31 @@ interface ChainProvider {
     /** The most ETH that can be staked now: the balance minus the network fee (and Lido's current limit), or null if unknown. Zero if there is not enough. */
     suspend fun maxStakeAmount(userAddress: String): BigDecimal? = null
 
+    // ---- Rocket Pool (ETH to rETH and back), Ethereum only: see chain/RocketPool.kt ----
+
+    suspend fun quoteRocketStake(userAddress: String, amount: BigDecimal): StakeQuote =
+        throw UnsupportedOperationException("Rocket Pool is not available for ${chain.label}")
+
+    suspend fun dryRunRocketStake(userAddress: String, quote: StakeQuote): String =
+        "A dry run is not available for Rocket Pool on ${chain.label}."
+
+    suspend fun executeRocketStake(seed: ByteArray, quote: StakeQuote): String =
+        throw UnsupportedOperationException("Rocket Pool is not available for ${chain.label}")
+
+    /** The most ETH that can be deposited now (balance minus the fee, up to the pool's limit), or null if unknown. */
+    suspend fun maxRocketStakeAmount(userAddress: String): BigDecimal? = null
+
+    suspend fun rocketBalances(userAddress: String): RocketBalances? = null
+
+    suspend fun quoteRocketUnstake(userAddress: String, amount: BigDecimal): RocketBurnQuote =
+        throw UnsupportedOperationException("Rocket Pool is not available for ${chain.label}")
+
+    suspend fun dryRunRocketUnstake(userAddress: String, quote: RocketBurnQuote): String =
+        "A dry run is not available for Rocket Pool on ${chain.label}."
+
+    suspend fun executeRocketUnstake(seed: ByteArray, quote: RocketBurnQuote): String =
+        throw UnsupportedOperationException("Rocket Pool is not available for ${chain.label}")
+
     /** Name of the network staking happens on ("Ethereum mainnet", "Hoodi testnet"), or null if this provider cannot stake. */
     val stakeNetworkName: String? get() = null
 

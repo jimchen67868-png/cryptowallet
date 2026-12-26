@@ -873,6 +873,218 @@ class EthereumProvider(
         stakeSend(creds, gasPrice, gas, lido.queue, data)
     }
 
+    // ---- Rocket Pool: deposit ETH for rETH, burn rETH for ETH; the contracts are resolved through the pinned RocketStorage, see [RocketPool] ----
+
+    private val rocket: RocketPool.Network get() = if (isTestnet) RocketPool.HOODI else RocketPool.MAINNET
+
+    private class RocketAddrs(val pool: String, val reth: String)
+
+    /** Reads the deposit pool address from RocketStorage and checks it against everything that can be checked: see [RocketPool]. Fails closed with a plain reason. */
+    private fun rocketResolve(): RocketAddrs {
+        check(supportsStaking) { "Rocket Pool is not available on ${chain.label}" }
+        val net = rocket
+        val reth = RocketPool.decodeAddress(stakeCall(net.storage, RocketPool.encodeGetAddress("rocketTokenRETH")))
+        check(reth != null && reth.equals(net.reth, ignoreCase = true)) { "Rocket Pool's storage contract names a different rETH token than its documentation lists. Nothing was sent." }
+        check(Lido.decodeString(stakeCall(net.reth, Lido.SYMBOL_CALL)) == RocketPool.SYMBOL) { "The rETH address did not answer as rETH. Nothing was sent." }
+        val pool = RocketPool.decodeAddress(stakeCall(net.storage, RocketPool.encodeGetAddress("rocketDepositPool")))
+        check(pool != null && !pool.equals(RocketPool.ZERO_ADDRESS, ignoreCase = true)) { "Rocket Pool's storage contract did not return a deposit contract. Nothing was sent." }
+        val code = stakeWeb3.ethGetCode(pool, DefaultBlockParameterName.LATEST).send()
+        check(!code.hasError() && (code.code ?: "0x").length > 2) { "The Rocket Pool deposit address has no contract code. Nothing was sent." }
+        return RocketAddrs(pool, net.reth)
+    }
+
+    /** Gas to show as a fee; the real call when the balance covers it, else a stand-in (see [stakeGasForDisplay]). Never used for sending. */
+    private fun rocketGasForDisplay(user: String, to: String, raw: BigInteger, balance: BigInteger, data: String): Pair<BigInteger, Boolean> = when {
+        balance >= raw -> Pair(stakeGas(user, to, raw, data), false)
+        balance >= BigInteger.ONE -> Pair(stakeGas(user, to, BigInteger.ONE, data), true)
+        else -> Pair(stakeGas(to, to, BigInteger.ONE, data), true)
+    }
+
+    private fun rocketMaxDeposit(pool: String): BigInteger? = runCatching { Lido.decodeUint(stakeCall(pool, RocketPool.MAX_DEPOSIT_CALL)) }.getOrNull()
+
+    override suspend fun quoteRocketStake(userAddress: String, amount: BigDecimal): StakeQuote = withContext(Dispatchers.IO) {
+        val raw = rawAmount(amount, 18)
+        check(raw.signum() > 0) { "The amount must be more than zero" }
+        val a = rocketResolve()
+        val maxDeposit = rocketMaxDeposit(a.pool)
+        if (maxDeposit != null) check(maxDeposit >= raw) { "Rocket Pool accepts at most ${ethText(maxDeposit)} ETH right now. Try a smaller amount." }
+        RocketPool.verifyDeposit(a.pool, raw, RocketPool.DEPOSIT_CALL, raw, a.pool)?.let { throw IllegalStateException(it) }
+        val balance = stakeBalanceWei(userAddress)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        // with enough ETH the real deposit is simulated here, so a pool that refuses (deposits off, below the minimum) is reported before anything is shown
+        val est = if (balance >= raw) rocketGasForDisplay(userAddress, a.pool, raw, balance, RocketPool.DEPOSIT_CALL)
+        else runCatching { rocketGasForDisplay(userAddress, a.pool, raw, balance, RocketPool.DEPOSIT_CALL) }.getOrNull()
+        val fee = est?.first?.multiply(gasPrice)
+        val shortfall = when {
+            balance < raw -> "Not enough ETH on ${rocket.label}: you have ${ethText(balance)} ETH, this needs ${ethText(raw)} ETH" +
+                (fee?.let { " plus about ${ethText(it)} ETH network fee" } ?: " plus the network fee") + ". Nothing can be sent yet."
+            fee != null && balance < raw + fee -> "Not enough ETH: you need the amount plus about ${ethText(fee)} ETH for the network fee. Nothing can be sent yet."
+            else -> null
+        }
+        val expectedOut = runCatching { Lido.decodeUint(stakeCall(a.reth, RocketPool.encodeRethValue(raw))) }.getOrDefault(raw)
+        StakeQuote(
+            chain = chain, user = userAddress, contract = a.pool, amount = amount, amountWei = raw,
+            outSymbol = RocketPool.SYMBOL, expectedOutWei = expectedOut, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) },
+            stakeLimitWei = maxDeposit ?: BigInteger.ZERO, shortfall = shortfall,
+            networkName = rocket.label, explorerTxUrl = lido.explorerTx, feeRough = est?.second == true
+        )
+    }
+
+    private fun checkRocketQuote(user: String, quote: StakeQuote, pool: String) {
+        check(supportsStaking && quote.chain == chain) { "The quote is not for this network." }
+        check(quote.user.equals(user, ignoreCase = true)) { "The quote was made for a different address. Please request a new quote." }
+        check(quote.contract.equals(pool, ignoreCase = true)) { "Rocket Pool's deposit contract changed since the quote was made. Please request a new quote." }
+    }
+
+    override suspend fun dryRunRocketStake(userAddress: String, quote: StakeQuote): String = withContext(Dispatchers.IO) {
+        val a = rocketResolve()
+        checkRocketQuote(userAddress, quote, a.pool)
+        val raw = quote.amountWei
+        RocketPool.verifyDeposit(a.pool, raw, RocketPool.DEPOSIT_CALL, raw, a.pool)?.let { throw IllegalStateException(it) }
+        val maxDeposit = rocketMaxDeposit(a.pool)
+        val balance = stakeBalanceWei(userAddress)
+        val head = "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Rocket Pool staking, ${rocket.label} (chain id ${lido.chainId})\n" +
+            "Deposit contract: ${a.pool} (read from Rocket Pool's RocketStorage ${rocket.storage}, which is pinned; it has contract code)\n" +
+            "rETH token: ${a.reth} (pinned; RocketStorage names the same address; it reports its symbol as ${RocketPool.SYMBOL})\n" +
+            "Call: deposit() with ${ethText(raw)} ETH as the value, call data compared with what this wallet builds\n" +
+            "From your address $userAddress, which receives the rETH: the call has no recipient field\n" +
+            "You receive: about ${ethText(quote.expectedOutWei)} ${RocketPool.SYMBOL} at the current rate (the contract sets the exact amount when it mints)\n" +
+            "Pool limit: ${maxDeposit?.let { "accepts up to ${ethText(it)} ETH right now" } ?: "not readable"}\n"
+        if (balance < raw) {
+            return@withContext head + "Your ETH balance on ${rocket.label}: ${ethText(balance)} (NOT enough)\n" +
+                (runCatching { rocketGasForDisplay(userAddress, a.pool, raw, balance, RocketPool.DEPOSIT_CALL) }.getOrNull()?.let { (g, _) ->
+                    "Network fee: about ${ethText(g.multiply(stakeWeb3.ethGasPrice().send().gasPrice))} ETH (rough: simulated with a stand-in; gas $g)\n"
+                } ?: "Network fee: could not be estimated\n") +
+                "Simulation of the real amount: skipped, because the balance is below it."
+        }
+        val gas = stakeGas(userAddress, a.pool, raw, RocketPool.DEPOSIT_CALL)
+        val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice)
+        head + "Network fee: about ${ethText(fee)} ETH (gas $gas)\n" +
+            "Your ETH balance on ${rocket.label}: ${ethText(balance)}${if (balance >= raw + fee) "" else " (NOT enough for the amount plus the fee)"}\n" +
+            "Simulation (eth_estimateGas): would succeed\n" +
+            "Not covered: ${RocketPool.SYMBOL} is not ETH. You can redeem it here for ETH while the rETH contract holds enough ETH, or sell it on an exchange."
+    }
+
+    override suspend fun executeRocketStake(seed: ByteArray, quote: StakeQuote): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        val a = rocketResolve()
+        checkRocketQuote(user, quote, a.pool)
+        val raw = quote.amountWei
+        RocketPool.verifyDeposit(a.pool, raw, RocketPool.DEPOSIT_CALL, raw, a.pool)?.let { throw IllegalStateException(it) }
+        val gas = stakeGas(user, a.pool, raw, RocketPool.DEPOSIT_CALL)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        check(stakeBalanceWei(user) >= raw + gas.multiply(gasPrice)) { "Not enough ETH on ${rocket.label} for the amount plus the network fee." }
+        val res = RawTransactionManager(stakeWeb3, creds, lido.chainId).sendTransaction(gasPrice, gas, a.pool, RocketPool.DEPOSIT_CALL, raw)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
+    override suspend fun maxRocketStakeAmount(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
+        if (!supportsStaking) return@withContext null
+        val balance = stakeBalanceWei(userAddress)
+        if (balance.signum() == 0) return@withContext BigDecimal.ZERO
+        val a = rocketResolve()
+        val maxDeposit = rocketMaxDeposit(a.pool)
+        val forEstimate = if (maxDeposit != null && maxDeposit < balance) maxDeposit else balance
+        if (forEstimate.signum() == 0) return@withContext BigDecimal.ZERO
+        val gas = rocketGasForDisplay(userAddress, a.pool, forEstimate, balance, RocketPool.DEPOSIT_CALL).first
+        // a tenth on top of the fee, because the gas price can move before the transaction is sent
+        val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice).multiply(BigInteger.valueOf(11)).divide(BigInteger.TEN)
+        var max = balance - fee
+        if (maxDeposit != null && maxDeposit < max) max = maxDeposit
+        if (max.signum() <= 0) BigDecimal.ZERO else BigDecimal(max).movePointLeft(18)
+    }
+
+    override suspend fun rocketBalances(userAddress: String): RocketBalances? = withContext(Dispatchers.IO) {
+        if (!supportsStaking) return@withContext null
+        val net = rocket
+        val bal = Lido.decodeUint(stakeCall(net.reth, RocketPool.encodeBalanceOf(userAddress)))
+        val collateral = runCatching { Lido.decodeUint(stakeCall(net.reth, RocketPool.TOTAL_COLLATERAL_CALL)) }.getOrNull()
+        val rate = runCatching { Lido.decodeUint(stakeCall(net.reth, RocketPool.encodeEthValue(BigInteger.TEN.pow(18)))) }.getOrNull()
+        RocketBalances(
+            reth = BigDecimal(bal).movePointLeft(18),
+            collateralEth = collateral?.let { BigDecimal(it).movePointLeft(18) },
+            ethPerReth = rate?.let { BigDecimal(it).movePointLeft(18) }
+        )
+    }
+
+    private fun rocketBurnChecks(user: String, raw: BigInteger): Triple<BigInteger, BigInteger, BigInteger> {
+        check(supportsStaking) { "Rocket Pool is not available on ${chain.label}" }
+        val net = rocket
+        check(Lido.decodeString(stakeCall(net.reth, Lido.SYMBOL_CALL)) == RocketPool.SYMBOL) { "The rETH address did not answer as rETH. Nothing was sent." }
+        RocketPool.verifyBurn(net.reth, BigInteger.ZERO, RocketPool.encodeBurn(raw), raw, net.reth)?.let { throw IllegalStateException(it) }
+        val rethBal = Lido.decodeUint(stakeCall(net.reth, RocketPool.encodeBalanceOf(user)))
+        val ethOut = Lido.decodeUint(stakeCall(net.reth, RocketPool.encodeEthValue(raw)))
+        val collateral = Lido.decodeUint(stakeCall(net.reth, RocketPool.TOTAL_COLLATERAL_CALL))
+        return Triple(rethBal, ethOut, collateral)
+    }
+
+    override suspend fun quoteRocketUnstake(userAddress: String, amount: BigDecimal): RocketBurnQuote = withContext(Dispatchers.IO) {
+        val raw = rawAmount(amount, 18)
+        check(raw.signum() > 0) { "The amount must be more than zero" }
+        val (rethBal, ethOut, collateral) = rocketBurnChecks(userAddress, raw)
+        val ethBal = stakeBalanceWei(userAddress)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        // the redemption is simulated only when it can succeed; with too little rETH or too little ETH in the contract the quote is a preview without a fee
+        val fee = if (rethBal >= raw && collateral >= ethOut) stakeGas(userAddress, rocket.reth, BigInteger.ZERO, RocketPool.encodeBurn(raw)).multiply(gasPrice) else null
+        val shortfall = when {
+            rethBal < raw -> "Not enough ${RocketPool.SYMBOL} on ${rocket.label}: you have ${ethText(rethBal)}, this needs ${ethText(raw)}. Nothing can be sent yet."
+            collateral < ethOut -> "The rETH contract holds only ${ethText(collateral)} ETH right now, less than the ${ethText(ethOut)} ETH this redemption pays. Redeem less, try again later, or sell the ${RocketPool.SYMBOL} on an exchange. Nothing can be sent yet."
+            fee != null && ethBal < fee -> "Not enough ETH for the network fee: about ${ethText(fee)} ETH needed, you have ${ethText(ethBal)}. Nothing can be sent yet."
+            else -> null
+        }
+        RocketBurnQuote(
+            chain = chain, user = userAddress, reth = rocket.reth, amount = amount, amountWei = raw, expectedEthWei = ethOut,
+            feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, feeRough = false, shortfall = shortfall,
+            networkName = rocket.label, explorerTxUrl = lido.explorerTx
+        )
+    }
+
+    private fun checkRocketBurnQuote(user: String, q: RocketBurnQuote) {
+        check(supportsStaking && q.chain == chain) { "The quote is not for this network." }
+        check(q.user.equals(user, ignoreCase = true)) { "The quote was made for a different address. Please request a new quote." }
+        check(q.reth.equals(rocket.reth, ignoreCase = true)) { "The quote names a token this wallet has not pinned for ${rocket.label}." }
+    }
+
+    override suspend fun dryRunRocketUnstake(userAddress: String, quote: RocketBurnQuote): String = withContext(Dispatchers.IO) {
+        checkRocketBurnQuote(userAddress, quote)
+        val raw = quote.amountWei
+        val (rethBal, ethOut, collateral) = rocketBurnChecks(userAddress, raw)
+        val ethBal = stakeBalanceWei(userAddress)
+        val head = "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Rocket Pool redemption, ${rocket.label} (chain id ${lido.chainId})\n" +
+            "To: ${rocket.reth} (the rETH token contract, pinned; it reports its symbol as ${RocketPool.SYMBOL})\n" +
+            "Call: burn(${ethText(raw)} ${RocketPool.SYMBOL}), no ETH attached, call data compared with what this wallet builds\n" +
+            "Gives up: ${ethText(raw)} ${RocketPool.SYMBOL} from your address $userAddress (balance ${ethText(rethBal)}${if (rethBal >= raw) "" else ", NOT enough"})\n" +
+            "You receive: ${ethText(ethOut)} ETH at the current rate, paid by the contract to the address that sends the call (yours); the call has no recipient field\n" +
+            "The contract can pay out: ${ethText(collateral)} ETH right now${if (collateral >= ethOut) "" else " (NOT enough for this redemption)"}\n"
+        if (rethBal < raw || collateral < ethOut) return@withContext head + "Simulation: skipped, because the redemption could not succeed as it is."
+        val gas = stakeGas(userAddress, rocket.reth, BigInteger.ZERO, RocketPool.encodeBurn(raw))
+        val fee = gas.multiply(stakeWeb3.ethGasPrice().send().gasPrice)
+        head + "Network fee: about ${ethText(fee)} ETH (gas $gas)\n" +
+            "Your ETH balance on ${rocket.label}: ${ethText(ethBal)}${if (ethBal >= fee) "" else " (NOT enough for the fee)"}\n" +
+            "Simulation (eth_estimateGas): would succeed"
+    }
+
+    override suspend fun executeRocketUnstake(seed: ByteArray, quote: RocketBurnQuote): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        checkRocketBurnQuote(user, quote)
+        val raw = quote.amountWei
+        val (rethBal, ethOut, collateral) = rocketBurnChecks(user, raw)
+        check(rethBal >= raw) { "Not enough ${RocketPool.SYMBOL}: you have ${ethText(rethBal)}." }
+        check(collateral >= ethOut) { "The rETH contract holds only ${ethText(collateral)} ETH right now, less than this redemption pays." }
+        val data = RocketPool.encodeBurn(raw)
+        val gas = stakeGas(user, rocket.reth, BigInteger.ZERO, data)
+        val gasPrice = stakeWeb3.ethGasPrice().send().gasPrice
+        check(stakeBalanceWei(user) >= gas.multiply(gasPrice)) { "Not enough ETH on ${rocket.label} for the network fee." }
+        val res = RawTransactionManager(stakeWeb3, creds, lido.chainId).sendTransaction(gasPrice, gas, rocket.reth, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     override suspend fun stakedBalance(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
         if (!supportsStaking) return@withContext null
         BigDecimal(Lido.decodeUint(stakeCall(lido.steth, Lido.encodeBalanceOf(userAddress)))).movePointLeft(18)
