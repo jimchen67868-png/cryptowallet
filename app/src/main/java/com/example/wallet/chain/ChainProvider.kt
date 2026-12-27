@@ -177,6 +177,38 @@ interface ChainProvider {
     /** The most ETH that can be staked now: the balance minus the network fee (and Lido's current limit), or null if unknown. Zero if there is not enough. */
     suspend fun maxStakeAmount(userAddress: String): BigDecimal? = null
 
+    // ---- Lista DAO (BNB to slisBNB and back), BNB Chain mainnet only: see chain/Lista.kt ----
+
+    val supportsLista: Boolean get() = false
+
+    suspend fun quoteListaStake(userAddress: String, amount: BigDecimal): StakeQuote =
+        throw UnsupportedOperationException("Lista is not available for ${chain.label}")
+
+    suspend fun dryRunListaStake(userAddress: String, quote: StakeQuote): String = "A dry run is not available for Lista on ${chain.label}."
+
+    suspend fun executeListaStake(seed: ByteArray, quote: StakeQuote): String =
+        throw UnsupportedOperationException("Lista is not available for ${chain.label}")
+
+    suspend fun maxListaStakeAmount(userAddress: String): BigDecimal? = null
+
+    suspend fun listaBalances(userAddress: String): ListaBalances? = null
+
+    /** Leaving Lista: approves the stake manager for exactly this much slisBNB if needed, then queues the withdrawal. */
+    suspend fun quoteListaUnstake(userAddress: String, amount: BigDecimal): UnstakeQuote =
+        throw UnsupportedOperationException("Lista is not available for ${chain.label}")
+
+    suspend fun dryRunListaUnstake(userAddress: String, quote: UnstakeQuote): String = "A dry run is not available for Lista on ${chain.label}."
+
+    suspend fun executeListaUnstake(seed: ByteArray, quote: UnstakeQuote): SwapResult =
+        throw UnsupportedOperationException("Lista is not available for ${chain.label}")
+
+    /** The user's open Lista withdrawal requests: [WithdrawalInfo.id] is the index to claim, [WithdrawalInfo.amountWei] the BNB, [WithdrawalInfo.finalized] true when claimable. */
+    suspend fun listaWithdrawals(userAddress: String): List<WithdrawalInfo> = emptyList()
+
+    /** Claims one request: the index and the BNB amount the user saw; refuses if the list changed or the request is not claimable. */
+    suspend fun claimListaWithdrawal(seed: ByteArray, index: java.math.BigInteger, expectedAmountWei: java.math.BigInteger): String =
+        throw UnsupportedOperationException("Lista is not available for ${chain.label}")
+
     // ---- Rocket Pool (ETH to rETH and back), Ethereum only: see chain/RocketPool.kt ----
 
     suspend fun quoteRocketStake(userAddress: String, amount: BigDecimal): StakeQuote =

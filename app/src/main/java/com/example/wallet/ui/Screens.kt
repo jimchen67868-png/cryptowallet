@@ -506,6 +506,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 if (prov.supportsStaking && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
+                                if (prov.supportsLista) {
+                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
+                                }
                                 // Solana: liquid staking through the Jupiter swap, into JitoSOL
                                 if (acc.chain == Chain.SOL && prov.supportsSwap && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Swap(Chain.SOL, null, "JitoSOL")) }) { Text("Stake") }
@@ -1272,9 +1275,156 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
     }
 }
 
-/** Ethereum staking: a choice of protocol, then that protocol's own page. */
+/** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+}
+
+@Composable
+private fun ListaScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    var amount by remember { mutableStateOf("") }
+    var unstakeAmount by remember { mutableStateOf("") }
+    val bnb = vm.accounts.firstOrNull { it.chain == chain }?.balance
+    LaunchedEffect(chain) { vm.loadLista(chain) }
+    val lb = vm.listaBalances
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Stake BNB with Lista", style = MaterialTheme.typography.headlineSmall)
+        Text("You deposit BNB into Lista's stake manager and get slisBNB at your own address. One slisBNB is worth more than one BNB and grows as staking rewards build up, so you hold the same stake as a token.")
+        Text("Before you stake:", style = MaterialTheme.typography.titleSmall)
+        Text("• slisBNB is not BNB. It can trade a little below its redemption value on exchanges, and a bug in Lista's contracts could lose funds.")
+        Text("• Lista can pause staking, and a minimum deposit applies. The wallet checks this with the contract before showing a review.")
+        Text("• To get BNB back you queue a withdrawal and claim the BNB after an unbonding period of about seven days. In between you hold neither the slisBNB nor the BNB. You can also sell slisBNB on an exchange at the market price.")
+        Text("Your BNB: ${bnb?.stripTrailingZeros()?.toPlainString() ?: "…"}   Your slisBNB: ${lb?.slis?.stripTrailingZeros()?.toPlainString() ?: "…"}")
+        lb?.bnbPerSlis?.let { Text("1 slisBNB is worth ${it.stripTrailingZeros().toPlainString()} BNB at the contract's rate.", style = MaterialTheme.typography.bodySmall) }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = amount, onValueChange = { amount = it },
+                label = { Text("Amount (BNB)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { vm.fillMaxListaStake(chain) { amount = it } }, enabled = !vm.sending) { Text("Max") }
+        }
+        if (vm.sending) CircularProgressIndicator()
+        Button(onClick = { vm.requestListaStakeQuote(chain, amount) }, enabled = !vm.sending && amount.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Review") }
+
+        vm.pendingListaStake?.let { q ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm staking with Lista (BNB Chain)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Deposit ${q.amount.stripTrailingZeros().toPlainString()} BNB with Lista.\n\n" +
+                            "Stake manager: ${q.contract}\n(pinned in this wallet, from Lista's developer documentation)\n\n" +
+                            "You receive: about ${java.math.BigDecimal(q.expectedOutWei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${q.outSymbol}, at your own address ${q.user}\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} BNB${if (q.feeRough) " (rough estimate, your balance is below the amount)" else ""}\n\n" +
+                            "This cannot be undone. Getting BNB back takes a withdrawal request and about seven days.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmListaStake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Stake") }
+                        OutlinedButton(onClick = vm::dryRunListaStake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelListaStake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text("Leave Lista: get BNB back", style = MaterialTheme.typography.titleMedium)
+        Text("Your slisBNB goes into a withdrawal request. After about seven days you claim the BNB here, at the contract's rate when the request is processed.")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = unstakeAmount, onValueChange = { unstakeAmount = it },
+                label = { Text("Amount (slisBNB)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { lb?.let { unstakeAmount = it.slis.stripTrailingZeros().toPlainString() } },
+                enabled = !vm.sending && lb != null && lb.slis.signum() > 0
+            ) { Text("Max") }
+        }
+        Button(onClick = { vm.requestListaUnstakeQuote(chain, unstakeAmount) }, enabled = !vm.sending && unstakeAmount.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Review withdrawal") }
+
+        vm.pendingListaUnstake?.let { q ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm leaving Lista", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Give up ${q.amount.stripTrailingZeros().toPlainString()} slisBNB and ask Lista for the BNB.\n\n" +
+                            "Stake manager: ${q.queue}\n(pinned in this wallet)\n\n" +
+                            (if (q.steps == 2) "Step 1: approve exactly this amount of slisBNB to the stake manager.\nStep 2: request the withdrawal. The wallet waits for step 1 to be confirmed first.\n\n" else "One transaction: request the withdrawal (the stake manager is already approved).\n\n") +
+                            "The BNB is claimed later, to your own address ${q.user}, after about seven days.\n\n" +
+                            "Network fee: about ${q.feeEth?.stripTrailingZeros()?.toPlainString() ?: "unknown"} BNB${if (q.steps == 2) " for step 1; step 2 costs a similar amount" else ""}.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    q.shortfall?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmListaUnstake(activity) }, enabled = !vm.sending && q.shortfall == null) { Text("Request") }
+                        OutlinedButton(onClick = vm::dryRunListaUnstake, enabled = !vm.sending) { Text("Dry run") }
+                        TextButton(onClick = vm::cancelListaUnstake) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+
+        Text("Your withdrawals", style = MaterialTheme.typography.titleSmall)
+        if (vm.listaWithdrawals.isEmpty()) {
+            Text("None open.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            vm.listaWithdrawals.forEach { w ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${java.math.BigDecimal(w.amountWei).movePointLeft(18).stripTrailingZeros().toPlainString()} BNB · request ${w.id} · " +
+                            if (w.finalized) "ready to claim" else "unbonding",
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
+                    )
+                    if (w.finalized) Button(onClick = { vm.requestListaClaim(w) }, enabled = !vm.sending) { Text("Claim") }
+                }
+            }
+        }
+        OutlinedButton(onClick = { vm.loadLista(chain) }) { Text("Refresh") }
+
+        vm.pendingListaClaim?.let { w ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm claim", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Claim ${java.math.BigDecimal(w.amountWei).movePointLeft(18).stripTrailingZeros().toPlainString()} BNB from withdrawal request ${w.id}.\n\n" +
+                            "To: ${com.example.wallet.chain.Lista.MANAGER}\n(Lista stake manager, pinned in this wallet)\n\n" +
+                            "Call: claimWithdraw(${w.id}), sends no BNB. The stake manager pays the BNB to the address that sends the transaction (yours). The wallet reads the request again first and refuses if it is not claimable or its amount changed.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmListaClaim(activity, chain) }, enabled = !vm.sending) { Text("Claim") }
+                        TextButton(onClick = vm::cancelListaClaim) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { vm.cancelListaStake(); vm.cancelListaUnstake(); vm.cancelListaClaim(); vm.back() }) { Text("Back") }
+    }
+
+    vm.dryRunReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = vm::closeDryRun,
+            title = { Text("Dry run") },
+            text = { Text(report, modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = vm::closeDryRun) { Text("OK") } },
+            dismissButton = { val cb = LocalClipboardManager.current; TextButton(onClick = { cb.setText(AnnotatedString(report)) }) { Text("Copy") } }
+        )
+    }
+}
+
+/** Ethereum staking: a choice of protocol, then that protocol's own page. */
+@Composable
+private fun EthereumStakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
     var rocket by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

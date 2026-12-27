@@ -873,6 +873,262 @@ class EthereumProvider(
         stakeSend(creds, gasPrice, gas, lido.queue, data)
     }
 
+    // ---- Lista DAO on BNB Chain: deposit BNB for slisBNB; leave by request (after approving the stake manager) and claim, see [Lista] ----
+
+    override val supportsLista: Boolean get() = chain == Chain.BNB && !isTestnet
+
+    private fun listaCheck() {
+        check(supportsLista) { "Lista is available on BNB Chain mainnet only" }
+        check(Lido.decodeString(ethCallRaw(Lista.SLIS_BNB, Lido.SYMBOL_CALL)) == Lista.SYMBOL) { "The pinned slisBNB address did not answer as slisBNB. Nothing was sent." }
+        val code = web3.ethGetCode(Lista.MANAGER, DefaultBlockParameterName.LATEST).send()
+        check(!code.hasError() && (code.code ?: "0x").length > 2) { "The pinned Lista stake manager has no contract code. Nothing was sent." }
+    }
+
+    private fun bnbWei(address: String): BigInteger {
+        val res = web3.ethGetBalance(address, DefaultBlockParameterName.LATEST).send()
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        return res.balance
+    }
+
+    private fun listaWaitForReceipt(hash: String) {
+        repeat(80) {
+            val r = web3.ethGetTransactionReceipt(hash).send().transactionReceipt
+            if (r.isPresent) {
+                check(r.get().isStatusOK) { "The transaction $hash failed on the network" }
+                return
+            }
+            Thread.sleep(3000)
+        }
+        throw IllegalStateException("The transaction $hash is still pending after four minutes. Check it in the block explorer, then try again.")
+    }
+
+    /** Gas to show as a fee: the real call when the balance covers it, else a 1 wei stand-in (the gas hardly depends on the amount). Never used for sending. */
+    private fun listaGasForDisplay(user: String, raw: BigInteger, balance: BigInteger): Pair<BigInteger, Boolean> = when {
+        balance >= raw -> Pair(gasForCall(user, Lista.MANAGER, raw, Lista.DEPOSIT_CALL), false)
+        balance >= BigInteger.ONE -> Pair(gasForCall(user, Lista.MANAGER, BigInteger.ONE, Lista.DEPOSIT_CALL), true)
+        else -> Pair(gasForCall(Lista.MANAGER, Lista.MANAGER, BigInteger.ONE, Lista.DEPOSIT_CALL), true)
+    }
+
+    override suspend fun quoteListaStake(userAddress: String, amount: BigDecimal): StakeQuote = withContext(Dispatchers.IO) {
+        val raw = rawAmount(amount, 18)
+        check(raw.signum() > 0) { "The amount must be more than zero" }
+        listaCheck()
+        Lista.verifyDeposit(Lista.MANAGER, raw, Lista.DEPOSIT_CALL, raw)?.let { throw IllegalStateException(it) }
+        val balance = bnbWei(userAddress)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        // with enough BNB the real deposit is simulated, so a stake manager that refuses (paused, below the minimum) is reported before a review is shown
+        val est = if (balance >= raw) listaGasForDisplay(userAddress, raw, balance) else runCatching { listaGasForDisplay(userAddress, raw, balance) }.getOrNull()
+        val fee = est?.first?.multiply(gasPrice)
+        val shortfall = when {
+            balance < raw -> "Not enough BNB: you have ${ethText(balance)} BNB, this needs ${ethText(raw)} BNB" +
+                (fee?.let { " plus about ${ethText(it)} BNB network fee" } ?: " plus the network fee") + ". Nothing can be sent yet."
+            fee != null && balance < raw + fee -> "Not enough BNB: you need the amount plus about ${ethText(fee)} BNB for the network fee. Nothing can be sent yet."
+            else -> null
+        }
+        val expectedOut = runCatching { Lido.decodeUint(ethCallRaw(Lista.MANAGER, Lista.encodeBnbToSlis(raw))) }.getOrDefault(raw)
+        StakeQuote(
+            chain = chain, user = userAddress, contract = Lista.MANAGER, amount = amount, amountWei = raw,
+            outSymbol = Lista.SYMBOL, expectedOutWei = expectedOut, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) },
+            stakeLimitWei = BigInteger.ZERO, shortfall = shortfall, networkName = "BNB Chain", explorerTxUrl = explorerUrl(""), feeRough = est?.second == true
+        )
+    }
+
+    private fun checkListaQuote(user: String, contract: String, quoteUser: String) {
+        check(supportsLista) { "Lista is available on BNB Chain mainnet only" }
+        check(quoteUser.equals(user, ignoreCase = true)) { "The quote was made for a different address. Please request a new quote." }
+        check(contract.equals(Lista.MANAGER, ignoreCase = true)) { "The quote names a contract this wallet has not pinned." }
+    }
+
+    override suspend fun dryRunListaStake(userAddress: String, quote: StakeQuote): String = withContext(Dispatchers.IO) {
+        checkListaQuote(userAddress, quote.contract, quote.user)
+        val raw = quote.amountWei
+        listaCheck()
+        Lista.verifyDeposit(Lista.MANAGER, raw, Lista.DEPOSIT_CALL, raw)?.let { throw IllegalStateException(it) }
+        val balance = bnbWei(userAddress)
+        val head = "DRY RUN (nothing was signed or sent)\n\n" +
+            "Route: Lista liquid staking, BNB Chain (chain id 56)\n" +
+            "To: ${Lista.MANAGER} (ListaStakeManager, pinned; the slisBNB token ${Lista.SLIS_BNB} reports its symbol as ${Lista.SYMBOL})\n" +
+            "Call: deposit() with ${ethText(raw)} BNB as the value, call data compared with what this wallet builds\n" +
+            "From your address $userAddress, which receives the slisBNB: the call has no recipient field\n" +
+            "You receive: about ${ethText(quote.expectedOutWei)} ${Lista.SYMBOL} at the current rate (the contract sets the exact amount)\n"
+        if (balance < raw) {
+            return@withContext head + "Your BNB balance: ${ethText(balance)} (NOT enough)\n" +
+                (runCatching { listaGasForDisplay(userAddress, raw, balance) }.getOrNull()?.let { (g, _) ->
+                    "Network fee: about ${ethText(g.multiply(web3.ethGasPrice().send().gasPrice))} BNB (rough: simulated with a stand-in; gas $g)\n"
+                } ?: "Network fee: could not be estimated\n") +
+                "Simulation of the real amount: skipped, because the balance is below it."
+        }
+        val gas = gasForCall(userAddress, Lista.MANAGER, raw, Lista.DEPOSIT_CALL)
+        val fee = gas.multiply(web3.ethGasPrice().send().gasPrice)
+        head + "Network fee: about ${ethText(fee)} BNB (gas $gas)\n" +
+            "Your BNB balance: ${ethText(balance)}${if (balance >= raw + fee) "" else " (NOT enough for the amount plus the fee)"}\n" +
+            "Simulation (eth_estimateGas): would succeed\n" +
+            "Not covered: ${Lista.SYMBOL} is not BNB. Leaving takes a withdrawal request and about seven days before you can claim the BNB."
+    }
+
+    override suspend fun executeListaStake(seed: ByteArray, quote: StakeQuote): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        checkListaQuote(user, quote.contract, quote.user)
+        val raw = quote.amountWei
+        listaCheck()
+        Lista.verifyDeposit(Lista.MANAGER, raw, Lista.DEPOSIT_CALL, raw)?.let { throw IllegalStateException(it) }
+        val gas = gasForCall(user, Lista.MANAGER, raw, Lista.DEPOSIT_CALL)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        check(bnbWei(user) >= raw + gas.multiply(gasPrice)) { "Not enough BNB for the amount plus the network fee." }
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Lista.MANAGER, Lista.DEPOSIT_CALL, raw)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
+    override suspend fun maxListaStakeAmount(userAddress: String): BigDecimal? = withContext(Dispatchers.IO) {
+        if (!supportsLista) return@withContext null
+        val balance = bnbWei(userAddress)
+        if (balance.signum() == 0) return@withContext BigDecimal.ZERO
+        listaCheck()
+        val gas = listaGasForDisplay(userAddress, balance, balance).first
+        // a tenth on top of the fee, because the gas price can move before the transaction is sent
+        val fee = gas.multiply(web3.ethGasPrice().send().gasPrice).multiply(BigInteger.valueOf(11)).divide(BigInteger.TEN)
+        val max = balance - fee
+        if (max.signum() <= 0) BigDecimal.ZERO else BigDecimal(max).movePointLeft(18)
+    }
+
+    override suspend fun listaBalances(userAddress: String): ListaBalances? = withContext(Dispatchers.IO) {
+        if (!supportsLista) return@withContext null
+        val bal = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeBalanceOf(userAddress)))
+        val rate = runCatching { Lido.decodeUint(ethCallRaw(Lista.MANAGER, Lista.encodeSlisToBnb(BigInteger.TEN.pow(18)))) }.getOrNull()
+        ListaBalances(BigDecimal(bal).movePointLeft(18), rate?.let { BigDecimal(it).movePointLeft(18) })
+    }
+
+    override suspend fun quoteListaUnstake(userAddress: String, amount: BigDecimal): UnstakeQuote = withContext(Dispatchers.IO) {
+        val raw = rawAmount(amount, 18)
+        check(raw.signum() > 0) { "The amount must be more than zero" }
+        listaCheck()
+        val approveData = Lido.encodeApprove(Lista.MANAGER, raw)
+        val requestData = Lista.encodeRequestWithdraw(raw)
+        Lido.verifyApprove(Lista.SLIS_BNB, BigInteger.ZERO, approveData, raw, Lista.SLIS_BNB, Lista.MANAGER)?.let { throw IllegalStateException(it) }
+        Lista.verifyRequest(Lista.MANAGER, BigInteger.ZERO, requestData, raw)?.let { throw IllegalStateException(it) }
+        val slisBal = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeBalanceOf(userAddress)))
+        val allowance = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeAllowance(userAddress, Lista.MANAGER)))
+        val needsApproval = allowance < raw
+        val bnbBal = bnbWei(userAddress)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        // the approval can be estimated at any time; the request itself only with the slisBNB in hand and the stake manager approved, so with an approval to
+        // make only its fee is known, and with too little slisBNB and no approval needed no fee can be shown
+        val fee: BigInteger? =
+            if (needsApproval) runCatching { gasForCall(userAddress, Lista.SLIS_BNB, BigInteger.ZERO, approveData).multiply(gasPrice) }.getOrNull()
+            else if (slisBal >= raw) gasForCall(userAddress, Lista.MANAGER, BigInteger.ZERO, requestData).multiply(gasPrice) // fails here, with the reason, if the manager would refuse (for example below the minimum)
+            else null
+        val shortfall = when {
+            slisBal < raw -> "Not enough ${Lista.SYMBOL}: you have ${ethText(slisBal)}, this needs ${ethText(raw)}. Nothing can be sent yet."
+            fee != null && bnbBal < fee -> "Not enough BNB for the network fee: about ${ethText(fee)} BNB needed, you have ${ethText(bnbBal)}. Nothing can be sent yet."
+            bnbBal.signum() == 0 -> "No BNB to pay the network fee. Nothing can be sent yet."
+            else -> null
+        }
+        UnstakeQuote(
+            chain = chain, user = userAddress, steth = Lista.SLIS_BNB, queue = Lista.MANAGER, amount = amount, amountWei = raw,
+            steps = if (needsApproval) 2 else 1, feeEth = fee?.let { BigDecimal(it).movePointLeft(18) }, shortfall = shortfall,
+            networkName = "BNB Chain", explorerTxUrl = explorerUrl("")
+        )
+    }
+
+    private fun checkListaUnstakeQuote(user: String, q: UnstakeQuote) {
+        checkListaQuote(user, q.queue, q.user)
+        check(q.steth.equals(Lista.SLIS_BNB, ignoreCase = true)) { "The quote names a token this wallet has not pinned." }
+    }
+
+    override suspend fun dryRunListaUnstake(userAddress: String, quote: UnstakeQuote): String = withContext(Dispatchers.IO) {
+        checkListaUnstakeQuote(userAddress, quote)
+        val raw = quote.amountWei
+        listaCheck()
+        val approveData = Lido.encodeApprove(Lista.MANAGER, raw)
+        val requestData = Lista.encodeRequestWithdraw(raw)
+        Lido.verifyApprove(Lista.SLIS_BNB, BigInteger.ZERO, approveData, raw, Lista.SLIS_BNB, Lista.MANAGER)?.let { throw IllegalStateException(it) }
+        Lista.verifyRequest(Lista.MANAGER, BigInteger.ZERO, requestData, raw)?.let { throw IllegalStateException(it) }
+        val slisBal = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeBalanceOf(userAddress)))
+        val allowance = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeAllowance(userAddress, Lista.MANAGER)))
+        val bnbBal = bnbWei(userAddress)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val bnbOut = runCatching { Lido.decodeUint(ethCallRaw(Lista.MANAGER, Lista.encodeSlisToBnb(raw))) }.getOrNull()
+        val sb = StringBuilder("DRY RUN (nothing was signed or sent)\n\n")
+        sb.append("Route: Lista withdrawal, BNB Chain (chain id 56)\n")
+        sb.append("Gives up: ${ethText(raw)} ${Lista.SYMBOL} from your address $userAddress (balance ${ethText(slisBal)}${if (slisBal >= raw) "" else ", NOT enough"})\n")
+        sb.append("Gets back: ${bnbOut?.let { "about ${ethText(it)} BNB at the current rate" } ?: "BNB at the contract's rate"}, claimed to your own address after the 7-day unbonding period (not minutes); the rate is fixed by the contract when the request is processed\n")
+        sb.append("Stake manager: ${Lista.MANAGER} (pinned)\n")
+        if (allowance < raw) sb.append("Step 1: approve exactly ${ethText(raw)} ${Lista.SYMBOL} to the stake manager (token ${Lista.SLIS_BNB}), call data compared with what this wallet builds\n")
+        else sb.append("Step 1: not needed, the stake manager is already approved for at least this amount\n")
+        sb.append("Step 2: requestWithdraw(${ethText(raw)}), no BNB sent\n")
+        if (slisBal >= raw && bnbBal.signum() > 0) {
+            if (allowance < raw) {
+                val g = gasForCall(userAddress, Lista.SLIS_BNB, BigInteger.ZERO, approveData)
+                sb.append("Fee, step 1: about ${ethText(g.multiply(gasPrice))} BNB (gas $g). Step 2 can only be estimated after step 1 is mined.\n")
+            } else {
+                val g = gasForCall(userAddress, Lista.MANAGER, BigInteger.ZERO, requestData)
+                sb.append("Fee, step 2: about ${ethText(g.multiply(gasPrice))} BNB (gas $g)\nSimulation (eth_estimateGas): would succeed\n")
+            }
+        } else sb.append("Simulation: skipped, because your slisBNB or BNB balance is too low for the network to estimate the calls.\n")
+        sb.append("Your BNB balance: ${ethText(bnbBal)}")
+        sb.toString()
+    }
+
+    override suspend fun executeListaUnstake(seed: ByteArray, quote: UnstakeQuote): SwapResult = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        checkListaUnstakeQuote(user, quote)
+        val raw = quote.amountWei
+        listaCheck()
+        val approveData = Lido.encodeApprove(Lista.MANAGER, raw)
+        val requestData = Lista.encodeRequestWithdraw(raw)
+        Lido.verifyApprove(Lista.SLIS_BNB, BigInteger.ZERO, approveData, raw, Lista.SLIS_BNB, Lista.MANAGER)?.let { throw IllegalStateException(it) }
+        Lista.verifyRequest(Lista.MANAGER, BigInteger.ZERO, requestData, raw)?.let { throw IllegalStateException(it) }
+        val slisBal = Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeBalanceOf(user)))
+        check(slisBal >= raw) { "Not enough ${Lista.SYMBOL}: you have ${ethText(slisBal)}." }
+        val approvals = ArrayList<String>()
+        if (Lido.decodeUint(ethCallRaw(Lista.SLIS_BNB, Lido.encodeAllowance(user, Lista.MANAGER))) < raw) {
+            val gasPrice = web3.ethGasPrice().send().gasPrice
+            val gas = gasForCall(user, Lista.SLIS_BNB, BigInteger.ZERO, approveData)
+            check(bnbWei(user) >= gas.multiply(gasPrice)) { "Not enough BNB for the network fee." }
+            val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Lista.SLIS_BNB, approveData, BigInteger.ZERO)
+            if (res.hasError()) throw IllegalStateException(res.error.message)
+            approvals.add(res.transactionHash)
+            listaWaitForReceipt(res.transactionHash)
+        }
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        val gas = gasForCall(user, Lista.MANAGER, BigInteger.ZERO, requestData) // fails here, with the reason, if the manager would refuse (paused, below the minimum)
+        check(bnbWei(user) >= gas.multiply(gasPrice)) { "Not enough BNB for the network fee. The approval was already sent; it is for exactly this amount." }
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Lista.MANAGER, requestData, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        SwapResult(approvals, res.transactionHash)
+    }
+
+    override suspend fun listaWithdrawals(userAddress: String): List<WithdrawalInfo> = withContext(Dispatchers.IO) {
+        if (!supportsLista) return@withContext emptyList()
+        val n = Lista.decodeCount(ethCallRaw(Lista.MANAGER, Lista.encodeGetRequests(userAddress))).toInt()
+        val first = maxOf(0, n - 20)
+        (first until n).map { i ->
+            val (claimable, bnb) = Lista.decodeStatus(ethCallRaw(Lista.MANAGER, Lista.encodeStatus(userAddress, BigInteger.valueOf(i.toLong()))))
+            WithdrawalInfo(id = BigInteger.valueOf(i.toLong()), amountWei = bnb, timestampSec = 0L, finalized = claimable, claimed = false)
+        }
+    }
+
+    override suspend fun claimListaWithdrawal(seed: ByteArray, index: BigInteger, expectedAmountWei: BigInteger): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val user = creds.address
+        listaCheck()
+        // the index is a position in a list that shifts when requests are claimed, so the request is read again here and must be the one the user saw
+        val (claimable, bnb) = Lista.decodeStatus(ethCallRaw(Lista.MANAGER, Lista.encodeStatus(user, index)))
+        check(claimable) { "This withdrawal is not claimable yet. The unbonding period takes about seven days." }
+        check(bnb == expectedAmountWei) { "Your list of requests changed since you looked at it. Refresh it and try again." }
+        val data = Lista.encodeClaim(index)
+        Lista.verifyClaim(Lista.MANAGER, BigInteger.ZERO, data, index)?.let { throw IllegalStateException(it) }
+        val gas = gasForCall(user, Lista.MANAGER, BigInteger.ZERO, data)
+        val gasPrice = web3.ethGasPrice().send().gasPrice
+        check(bnbWei(user) >= gas.multiply(gasPrice)) { "Not enough BNB for the network fee (about ${ethText(gas.multiply(gasPrice))} BNB)." }
+        val res = RawTransactionManager(web3, creds, chainId).sendTransaction(gasPrice, gas, Lista.MANAGER, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     // ---- Rocket Pool: deposit ETH for rETH, burn rETH for ETH; the contracts are resolved through the pinned RocketStorage, see [RocketPool] ----
 
     private val rocket: RocketPool.Network get() = if (isTestnet) RocketPool.HOODI else RocketPool.MAINNET

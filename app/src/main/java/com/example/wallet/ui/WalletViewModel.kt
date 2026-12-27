@@ -20,6 +20,7 @@ import com.example.wallet.chain.RelayTestnet
 import com.example.wallet.chain.TestnetRoutes
 import com.example.wallet.chain.ChainProvider
 import com.example.wallet.chain.BridgeQuote
+import com.example.wallet.chain.ListaBalances
 import com.example.wallet.chain.RocketBalances
 import com.example.wallet.chain.RocketBurnQuote
 import com.example.wallet.chain.StakeQuote
@@ -249,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -693,6 +694,11 @@ class WalletViewModel(
         pendingRocketStake = null
         pendingRocketBurn = null
         rocketBalances = null
+        pendingListaStake = null
+        pendingListaUnstake = null
+        pendingListaClaim = null
+        listaBalances = null
+        listaWithdrawals = emptyList()
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -744,6 +750,11 @@ class WalletViewModel(
         pendingRocketStake = null
         pendingRocketBurn = null
         rocketBalances = null
+        pendingListaStake = null
+        pendingListaUnstake = null
+        pendingListaClaim = null
+        listaBalances = null
+        listaWithdrawals = emptyList()
         withdrawals = emptyList()
         stakedBalance = null
         stakeEthBalance = null
@@ -1609,6 +1620,178 @@ class WalletViewModel(
                 }
                 .onFailure { message = it.message ?: "Could not read your balance" }
             sending = false
+        }
+    }
+
+    // ---- Lista DAO (BNB to slisBNB; leave by request and claim) ----
+
+    var listaBalances by mutableStateOf<ListaBalances?>(null)
+        private set
+    var listaWithdrawals by mutableStateOf<List<WithdrawalInfo>>(emptyList())
+        private set
+    var pendingListaStake by mutableStateOf<StakeQuote?>(null)
+        private set
+    var pendingListaUnstake by mutableStateOf<UnstakeQuote?>(null)
+        private set
+    var pendingListaClaim by mutableStateOf<WithdrawalInfo?>(null)
+        private set
+
+    fun loadLista(chain: Chain) {
+        val prov = netProvider(chain)
+        if (!prov.supportsLista) return
+        val addr = accounts.firstOrNull { it.chain == chain }?.address ?: return
+        viewModelScope.launch(guard) {
+            listaBalances = runCatching { prov.listaBalances(addr) }.getOrNull()
+            listaWithdrawals = runCatching { prov.listaWithdrawals(addr) }.getOrElse { listaWithdrawals }
+        }
+    }
+
+    fun requestListaStakeQuote(chain: Chain, amountText: String) {
+        val provider = netProvider(chain)
+        if (!provider.supportsLista) { message = "Lista is not available here"; return }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val amount = com.example.wallet.data.AmountParser.parse(amountText)
+        if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
+        limitError(chain, null, amount)?.let { message = it; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.quoteListaStake(acc.address, amount) }
+                .onSuccess { pendingListaStake = it }
+                .onFailure { message = it.message ?: "Could not get a Lista quote" }
+            sending = false
+        }
+    }
+
+    fun cancelListaStake() { pendingListaStake = null }
+
+    fun dryRunListaStake() {
+        val q = pendingListaStake ?: return
+        val addr = accounts.firstOrNull { it.chain == q.chain }?.address ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            dryRunReport = runCatching { netProvider(q.chain).dryRunListaStake(addr, q) }
+                .getOrElse { "DRY RUN FAILED. Nothing was sent.\n\n${it.message ?: it.javaClass.simpleName}" }
+            sending = false
+        }
+    }
+
+    fun confirmListaStake(activity: FragmentActivity) {
+        val q = pendingListaStake ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
+        pendingListaStake = null
+        val provider = netProvider(q.chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm staking with Lista")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            limitError(q.chain, null, q.amount)?.let { message = it; s.fill(0); return@launch }
+            sending = true
+            val r = runCatching { provider.executeListaStake(s, q) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Stake submitted on ${q.networkName}. Tx: $it\n${q.explorerTxUrl}$it\nYour ${q.outSymbol} shows on the Lista page once the transaction is confirmed."
+                loadLista(q.chain)
+                refreshBalances()
+            }.onFailure { message = "Staking failed: ${it.message}" }
+        }
+    }
+
+    fun fillMaxListaStake(chain: Chain, onResult: (String) -> Unit) {
+        val provider = netProvider(chain)
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        if (!provider.supportsLista) return
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.maxListaStakeAmount(acc.address) }
+                .onSuccess { v ->
+                    if (v == null || v.signum() <= 0) message = "Not enough BNB to stake after the network fee"
+                    else onResult(v.stripTrailingZeros().toPlainString())
+                }
+                .onFailure { message = it.message ?: "Could not work out the maximum" }
+            sending = false
+        }
+    }
+
+    fun requestListaUnstakeQuote(chain: Chain, amountText: String) {
+        val provider = netProvider(chain)
+        if (!provider.supportsLista) { message = "Lista is not available here"; return }
+        val acc = accounts.firstOrNull { it.chain == chain } ?: return
+        val amount = com.example.wallet.data.AmountParser.parse(amountText)
+        if (amount == null || amount.signum() <= 0) { message = "Enter a valid amount"; return }
+        sending = true
+        viewModelScope.launch(guard) {
+            runCatching { provider.quoteListaUnstake(acc.address, amount) }
+                .onSuccess { pendingListaUnstake = it }
+                .onFailure { message = it.message ?: "Could not get a withdrawal quote" }
+            sending = false
+        }
+    }
+
+    fun cancelListaUnstake() { pendingListaUnstake = null }
+
+    fun dryRunListaUnstake() {
+        val q = pendingListaUnstake ?: return
+        val addr = accounts.firstOrNull { it.chain == q.chain }?.address ?: return
+        sending = true
+        viewModelScope.launch(guard) {
+            dryRunReport = runCatching { netProvider(q.chain).dryRunListaUnstake(addr, q) }
+                .getOrElse { "DRY RUN FAILED. Nothing was sent.\n\n${it.message ?: it.javaClass.simpleName}" }
+            sending = false
+        }
+    }
+
+    fun confirmListaUnstake(activity: FragmentActivity) {
+        val q = pendingListaUnstake ?: return
+        q.shortfall?.let { message = "$it Nothing was sent."; return }
+        pendingListaUnstake = null
+        val provider = netProvider(q.chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm leaving Lista")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.executeListaUnstake(s, q) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                val approval = it.approvalTxIds.firstOrNull()?.let { a -> "Approval: $a\n" }.orEmpty()
+                message = "Withdrawal requested on ${q.networkName}.\n${approval}Request: ${it.swapTxId}\n${q.explorerTxUrl}${it.swapTxId}\n" +
+                    "After the unbonding period (about seven days) a Claim button appears on the Lista page."
+                loadLista(q.chain)
+            }.onFailure { message = "Leaving Lista failed: ${it.message}" }
+        }
+    }
+
+    fun requestListaClaim(w: WithdrawalInfo) { pendingListaClaim = w }
+    fun cancelListaClaim() { pendingListaClaim = null }
+
+    fun confirmListaClaim(activity: FragmentActivity, chain: Chain) {
+        val w = pendingListaClaim ?: return
+        pendingListaClaim = null
+        val provider = netProvider(chain)
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm claiming your BNB")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.claimListaWithdrawal(s, w.id, w.amountWei) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Claim submitted. Tx: $it\n${provider.explorerUrl(it)}\nThe BNB arrives at your address once the transaction is confirmed."
+                loadLista(chain)
+                refreshBalances()
+            }.onFailure { message = "Claim failed: ${it.message}" }
         }
     }
 
