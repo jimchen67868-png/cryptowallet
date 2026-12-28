@@ -460,7 +460,15 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             TextButton(onClick = { vm.goTo(Screen.NetworkSettings) }) { Text("Network: testnet (change)") }
         }
         TextButton(onClick = { vm.goTo(Screen.Connect) }) { Text("WalletConnect (connect only)") }
-        val hoodiOnly = false // the Hoodi view only served Lido and Rocket Pool
+        val hoodiOnly = vm.isTestnet && vm.hoodiView
+        if (vm.isTestnet) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Sepolia") }
+                else OutlinedButton(onClick = { vm.showHoodi(false) }, modifier = Modifier.weight(1f)) { Text("Sepolia") }
+                if (hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Hoodi") }
+                else OutlinedButton(onClick = { vm.showHoodi(true) }, modifier = Modifier.weight(1f)) { Text("Hoodi") }
+            }
+        }
         if (!hoodiOnly) vm.portfolioUsd()?.let {
             Text("≈ ${formatUsd(it)}", style = MaterialTheme.typography.headlineMedium)
         }
@@ -495,7 +503,21 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 } else if (prov.supportsBridge) {
                                     TextButton(onClick = { vm.goTo(Screen.Bridge(acc.chain, null)) }) { Text("Swap") }
                                 }
-                                // Native staking only: the network's own protocol
+                                if (prov.supportsStaking && vm.network == Network.MAINNET) {
+                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
+                                }
+                                // Liquid staking through a swap (third-party protocols)
+                                if (prov.supportsSwap && vm.network == Network.MAINNET) {
+                                    val liquid = when (acc.chain) {
+                                        Chain.SOL -> "JitoSOL"
+                                        Chain.BASE, Chain.ARB -> "wstETH"
+                                        else -> null
+                                    }
+                                    if (liquid != null) {
+                                        TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, null, liquid)) }) { Text("Liquid stake") }
+                                    }
+                                }
+                                // Native staking
                                 if (acc.chain == Chain.TRX || acc.chain == Chain.SOL || ((acc.chain == Chain.POL || acc.chain == Chain.BNB) && vm.network == Network.MAINNET)) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
@@ -1271,7 +1293,22 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 /** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
-    if (chain == Chain.BNB) BnbStakeScreen(vm, activity) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    if (chain == Chain.BNB) BnbStakeChoice(vm, activity, chain) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+}
+
+/** BNB has two ways to stake: the chain's own delegation, or Lista's liquid staking. */
+@Composable
+private fun BnbStakeChoice(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
+    var lista by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp)) {
+            TextButton(enabled = lista, onClick = { lista = false }) { Text("Native delegation") }
+            TextButton(enabled = !lista, onClick = { lista = true }) { Text("Lista (third party)") }
+        }
+        Box(Modifier.weight(1f)) {
+            if (lista) ListaScreen(vm, activity, chain) else BnbStakeScreen(vm, activity)
+        }
+    }
 }
 
 @Composable
