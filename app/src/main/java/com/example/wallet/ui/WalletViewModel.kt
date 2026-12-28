@@ -1825,6 +1825,18 @@ class WalletViewModel(
             else -> emptyList()
         }
 
+    suspend fun lidoApr(): Double? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { com.example.wallet.chain.LidoApr.parse(com.example.wallet.chain.Http.get(com.example.wallet.chain.LidoApr.URL)) }.getOrNull()
+    }
+
+    suspend fun solApy(symbol: String): Double? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val rates = com.example.wallet.chain.SolRates
+        runCatching {
+            if (symbol == "mSOL") rates.parseMarinade(com.example.wallet.chain.Http.get(rates.MARINADE_URL))
+            else rates.parseJito(com.example.wallet.chain.Http.postJson(rates.JITO_URL, "{}"))
+        }.getOrNull()
+    }
+
     // ---- Aave Earn ----
 
     var aaveInfo by mutableStateOf<com.example.wallet.chain.AaveInfo?>(null)

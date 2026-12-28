@@ -958,6 +958,11 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val liquidPage = ((chain == Chain.BASE || chain == Chain.ARB) && ((from == null && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))) ||
+            (chain == Chain.SOL && ((from == null && toSymbol in setOf("JitoSOL", "mSOL")) || (from?.symbol in setOf("JitoSOL", "mSOL") && toSymbol == "SOL")))
+        if (liquidPage) {
+            LiquidStakeForm(vm, chain, from, toSymbol!!, options, available)
+        } else {
         val lsts = setOf("JitoSOL", "mSOL")
         val staking = chain == Chain.SOL && from == null && toSymbol in lsts
         val unstaking = chain == Chain.SOL && from != null && from.symbol in lsts && toSymbol == "SOL"
@@ -1015,6 +1020,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
             style = MaterialTheme.typography.bodySmall
         )
         TextButton(onClick = vm::back) { Text("Back") }
+        }
     }
 
     vm.pendingSwap?.let { q ->
