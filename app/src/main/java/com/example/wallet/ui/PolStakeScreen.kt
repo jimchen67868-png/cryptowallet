@@ -21,6 +21,7 @@ fun PolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake POL", style = MaterialTheme.typography.headlineSmall)
         Text("This uses POL on Ethereum, not on the Polygon chain, and fees are paid in ETH. Unstaked POL has a waiting period of a few days before you can claim it. Validators can be slashed.")
+        ValidatorPicker(vm, com.example.wallet.chain.Chain.POL) { id = it; vm.loadPol(it.toBigInteger()) }
         OutlinedTextField(id, { id = it.filter(Char::isDigit).take(6); vm.polInfo = null }, label = { Text("Validator ID") })
         Button(enabled = id.isNotEmpty(), onClick = { vm.loadPol(id.toBigInteger()) }) { Text("Load") }
         vm.polInfo?.let { i ->
