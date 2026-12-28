@@ -506,6 +506,55 @@ class SolanaProvider(
             }
         }
 
+    /** The wallet's own stake accounts (slots derived from the key). */
+    suspend fun stakeAccounts(address: String): List<SolStakeAccount> = withContext(Dispatchers.IO) {
+        val owner = Base58.decode(address)!!
+        val keys = (0 until SolStaking.SLOTS).joinToString(",") { "\"" + Base58.encode(SolStaking.address(owner, it)) + "\"" }
+        val epoch = rpc("getEpochInfo", "[]").getJSONObject("result").getLong("epoch")
+        val values = rpc("getMultipleAccounts", """[[$keys],{"encoding":"jsonParsed"}]""").getJSONObject("result").getJSONArray("value")
+        (0 until values.length()).mapNotNull { slot ->
+            val a = values.optJSONObject(slot) ?: return@mapNotNull null
+            val info = a.optJSONObject("data")?.optJSONObject("parsed")?.optJSONObject("info")
+            val d = info?.optJSONObject("stake")?.optJSONObject("delegation")
+            val off = d?.optString("deactivationEpoch")?.toBigIntegerOrNull()
+            val state = when {
+                d == null -> "inactive"
+                off != null && off < epoch.toBigInteger() -> "inactive"
+                off != null && off == epoch.toBigInteger() -> "deactivating"
+                d.optString("activationEpoch") == epoch.toString() -> "activating"
+                else -> "active"
+            }
+            SolStakeAccount(slot, a.getLong("lamports"), d?.optString("voter"), state)
+        }
+    }
+
+    suspend fun stakeSol(seed: ByteArray, action: SolStakeAction): String = withContext(Dispatchers.IO) {
+        val sk = privateKey(seed)
+        try {
+            val pk = publicKey(sk)
+            val ixs = when (action) {
+                is SolStakeAction.Stake -> {
+                    val vote = Base58.decode(action.vote)?.takeIf { it.size == 32 } ?: throw IllegalArgumentException("Invalid vote account")
+                    val info = rpc("getAccountInfo", """["${action.vote}",{"encoding":"base64"}]""").getJSONObject("result").optJSONObject("value")
+                    check(info?.optString("owner") == "Vote111111111111111111111111111111111111111") { "That address is not a validator vote account" }
+                    val used = stakeAccounts(Base58.encode(pk)).map { it.slot }.toSet()
+                    val slot = (0 until SolStaking.SLOTS).firstOrNull { it !in used }
+                        ?: throw IllegalStateException("All stake slots are used. Withdraw one first.")
+                    val min = rpc("getStakeMinimumDelegation", "[]").getJSONObject("result").getLong("value")
+                    check(action.lamports >= min) { "The minimum stake is ${lamportsToSol(min)} SOL" }
+                    val rent = rpc("getMinimumBalanceForRentExemption", "[${SolStaking.SPACE}]").getLong("result")
+                    // the rent reserve goes on top, so the whole entered amount is delegated
+                    SolStaking.stake(pk, slot, action.lamports + rent, vote)
+                }
+                is SolStakeAction.Deactivate -> listOf(SolStaking.deactivate(pk, SolStaking.address(pk, action.slot)))
+                is SolStakeAction.Withdraw -> listOf(SolStaking.withdraw(pk, SolStaking.address(pk, action.slot), action.lamports))
+            }
+            signAndSend(sk, pk, ixs) // the RPC simulates first and rejects a failing transaction
+        } finally {
+            sk.fill(0)
+        }
+    }
+
     /** Pre-flight checks that mirror the cluster's rules, so failures are explained clearly. */
     private fun checkNativeTransfer(from: String, to: String, lamports: Long) {
         if (!isValidAddress(to)) throw IllegalArgumentException("Invalid Solana address")

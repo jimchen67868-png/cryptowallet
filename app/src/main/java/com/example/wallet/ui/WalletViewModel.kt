@@ -250,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null; pendingSol = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -701,6 +701,8 @@ class WalletViewModel(
         tronStake = null
         polInfo = null
         pendingPol = null
+        solStakes = null
+        pendingSol = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -761,6 +763,8 @@ class WalletViewModel(
         tronStake = null
         polInfo = null
         pendingPol = null
+        solStakes = null
+        pendingSol = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -1800,6 +1804,43 @@ class WalletViewModel(
                 loadLista(chain)
                 refreshBalances()
             }.onFailure { message = "Claim failed: ${it.message}" }
+        }
+    }
+
+    // ---- Solana native staking ----
+
+    var solStakes by mutableStateOf<List<com.example.wallet.chain.SolStakeAccount>?>(null)
+    var pendingSol by mutableStateOf<Pair<com.example.wallet.chain.SolStakeAction, String>?>(null)
+
+    fun loadSolStakes() {
+        val prov = netProvider(Chain.SOL) as? com.example.wallet.chain.SolanaProvider ?: return
+        val addr = accounts.firstOrNull { it.chain == Chain.SOL }?.address ?: return
+        solStakes = null
+        viewModelScope.launch(guard) {
+            runCatching { prov.stakeAccounts(addr) }.onSuccess { solStakes = it }
+                .onFailure { message = "Could not load stakes: ${it.message}" }
+        }
+    }
+
+    fun confirmSol(activity: FragmentActivity) {
+        val action = pendingSol?.first ?: return
+        pendingSol = null
+        val provider = netProvider(Chain.SOL) as? com.example.wallet.chain.SolanaProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm Solana staking")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.stakeSol(s, action) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nTap Refresh once it is confirmed."
+                refreshBalances()
+            }.onFailure { message = "Staking failed: ${it.message}" }
         }
     }
 

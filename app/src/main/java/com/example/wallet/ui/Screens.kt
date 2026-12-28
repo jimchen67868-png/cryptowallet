@@ -460,15 +460,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             TextButton(onClick = { vm.goTo(Screen.NetworkSettings) }) { Text("Network: testnet (change)") }
         }
         TextButton(onClick = { vm.goTo(Screen.Connect) }) { Text("WalletConnect (connect only)") }
-        val hoodiOnly = vm.isTestnet && vm.hoodiView
-        if (vm.isTestnet) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Sepolia") }
-                else OutlinedButton(onClick = { vm.showHoodi(false) }, modifier = Modifier.weight(1f)) { Text("Sepolia") }
-                if (hoodiOnly) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Hoodi") }
-                else OutlinedButton(onClick = { vm.showHoodi(true) }, modifier = Modifier.weight(1f)) { Text("Hoodi") }
-            }
-        }
+        val hoodiOnly = false // the Hoodi view only served Lido and Rocket Pool
         if (!hoodiOnly) vm.portfolioUsd()?.let {
             Text("≈ ${formatUsd(it)}", style = MaterialTheme.typography.headlineMedium)
         }
@@ -503,25 +495,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 } else if (prov.supportsBridge) {
                                     TextButton(onClick = { vm.goTo(Screen.Bridge(acc.chain, null)) }) { Text("Swap") }
                                 }
-                                if (prov.supportsStaking && vm.network == Network.MAINNET) {
+                                // Native staking only: the network's own protocol
+                                if (acc.chain == Chain.TRX || acc.chain == Chain.SOL || (acc.chain == Chain.POL && vm.network == Network.MAINNET)) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
-                                }
-                                if (acc.chain == Chain.POL && vm.network == Network.MAINNET) {
-                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
-                                }
-                                if (acc.chain == Chain.TRX) {
-                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
-                                }
-                                if (prov.supportsLista) {
-                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
-                                }
-                                // Base and Arbitrum: liquid staking through a swap into Lido's wstETH
-                                if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB) && prov.supportsSwap && vm.network == Network.MAINNET) {
-                                    TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, null, "wstETH")) }) { Text("Stake") }
-                                }
-                                // Solana: liquid staking through the Jupiter swap, into JitoSOL
-                                if (acc.chain == Chain.SOL && prov.supportsSwap && vm.network == Network.MAINNET) {
-                                    TextButton(onClick = { vm.goTo(Screen.Swap(Chain.SOL, null, "JitoSOL")) }) { Text("Stake") }
                                 }
                                 TextButton(onClick = { vm.openHistory(acc.chain) }) { Text("History") }
                             }
@@ -1295,7 +1271,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 /** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
-    if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
 }
 
 @Composable
