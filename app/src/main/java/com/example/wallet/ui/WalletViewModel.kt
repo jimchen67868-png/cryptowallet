@@ -250,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null; pendingSol = null; pendingBnb = null; bnbInfo = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null; pendingSol = null; pendingBnb = null; bnbInfo = null; pendingAave = null; aaveInfo = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -705,6 +705,8 @@ class WalletViewModel(
         pendingSol = null
         bnbInfo = null
         pendingBnb = null
+        aaveInfo = null
+        pendingAave = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -769,6 +771,8 @@ class WalletViewModel(
         pendingSol = null
         bnbInfo = null
         pendingBnb = null
+        aaveInfo = null
+        pendingAave = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -1820,6 +1824,53 @@ class WalletViewModel(
             is com.example.wallet.chain.EthereumProvider -> p.bnbValidators()
             else -> emptyList()
         }
+
+    // ---- Aave Earn ----
+
+    var aaveInfo by mutableStateOf<com.example.wallet.chain.AaveInfo?>(null)
+    /** (amount, true to deposit or false to withdraw) */
+    var pendingAave by mutableStateOf<Pair<java.math.BigInteger, Boolean>?>(null)
+
+    private fun aaveToken(chain: Chain, symbol: String): String? =
+        (if (chain == Chain.BASE) com.example.wallet.data.EvmTokens.BASE else com.example.wallet.data.EvmTokens.ARBITRUM)
+            .firstOrNull { it.symbol == symbol }?.address
+
+    fun loadAave(chain: Chain, symbol: String) {
+        aaveInfo = null
+        pendingAave = null
+        val prov = netProvider(chain) as? com.example.wallet.chain.EthereumProvider ?: return
+        val addr = accounts.firstOrNull { it.chain == chain }?.address ?: return
+        val token = aaveToken(chain, symbol) ?: run { message = "$symbol is not set up on this chain"; return }
+        viewModelScope.launch(guard) {
+            runCatching { prov.aaveInfo(addr, symbol, token) }.onSuccess { aaveInfo = it }
+                .onFailure { message = "Could not load Aave: ${it.message}" }
+        }
+    }
+
+    fun confirmAave(activity: FragmentActivity, chain: Chain) {
+        val (amount, supply) = pendingAave ?: return
+        pendingAave = null
+        val symbol = aaveInfo?.symbol ?: return
+        val token = aaveToken(chain, symbol) ?: return
+        val provider = netProvider(chain) as? com.example.wallet.chain.EthereumProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm Aave Earn")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.aaveExecute(s, token, amount, supply) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nLoad again after it is confirmed."
+                aaveInfo = null
+                refreshBalances()
+            }.onFailure { message = "Aave failed: ${it.message}" }
+        }
+    }
 
     // ---- BNB native delegation ----
 

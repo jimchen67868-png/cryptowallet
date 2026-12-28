@@ -2262,6 +2262,52 @@ class EthereumProvider(
         check(route.destAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
     }
 
+    // ---- Aave Earn (Base, Arbitrum) ----
+
+    private class AaveReserve(val pool: String, val token: String, val aToken: String, val apr: Double)
+
+    /** Reads the reserve from the pinned pool and cross-checks the receipt token against it. */
+    private fun aaveReserve(token: String): AaveReserve {
+        val pool = AaveEarn.POOLS[chain]?.takeIf { !isTestnet } ?: throw IllegalStateException("Aave Earn is on Base and Arbitrum mainnet only")
+        val data = FunctionEncoder.encode(Function("getReserveData", listOf<Type<*>>(Address(token)), emptyList<TypeReference<*>>()))
+        val hex = ethCallRaw(pool, data).removePrefix("0x")
+        check(hex.length >= 9 * 64) { "Aave did not return the market" }
+        fun word(i: Int) = hex.substring(i * 64, (i + 1) * 64)
+        val aToken = "0x" + word(8).takeLast(40)
+        check(aToken.drop(2).any { it != '0' }) { "This token is not listed on Aave here" }
+        fun addressOf(name: String): String {
+            val fn = Function(name, emptyList<Type<*>>(), listOf<TypeReference<*>>(TypeReference.create(Address::class.java)))
+            return callContract(aToken, fn).firstOrNull()?.value as? String ?: ""
+        }
+        check(addressOf("UNDERLYING_ASSET_ADDRESS").equals(token, true) && addressOf("POOL").equals(pool, true)) { "Aave market check failed" }
+        return AaveReserve(pool, token, aToken, word(2).toBigInteger(16).toDouble() / 1e25) // ray to percent
+    }
+
+    suspend fun aaveInfo(user: String, symbol: String, token: String): AaveInfo = withContext(Dispatchers.IO) {
+        val r = aaveReserve(token)
+        AaveInfo(symbol, polRead(token, "balanceOf", Address(user)), polRead(r.aToken, "balanceOf", Address(user)), r.apr)
+    }
+
+    suspend fun aaveExecute(seed: ByteArray, token: String, amount: BigInteger, supply: Boolean): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val r = aaveReserve(token)
+        val manager = RawTransactionManager(web3, creds, chainId)
+        val data = if (supply) {
+            check(polRead(token, "balanceOf", Address(creds.address)) >= amount) { "Not enough balance" }
+            if (allowance(token, creds.address, r.pool) < amount) sendApproval(manager, creds.address, token, r.pool, amount)
+            FunctionEncoder.encode(Function("supply", listOf<Type<*>>(Address(token), Uint256(amount), Address(creds.address), org.web3j.abi.datatypes.generated.Uint16(0L)), emptyList<TypeReference<*>>()))
+        } else {
+            // the maximum value means everything, including interest earned since the screen was loaded
+            val all = amount >= polRead(r.aToken, "balanceOf", Address(creds.address))
+            val wanted = if (all) BigInteger.ONE.shiftLeft(256) - BigInteger.ONE else amount
+            FunctionEncoder.encode(Function("withdraw", listOf<Type<*>>(Address(token), Uint256(wanted), Address(creds.address)), emptyList<TypeReference<*>>()))
+        }
+        val gas = gasForCall(creds.address, r.pool, BigInteger.ZERO, data)
+        val res = manager.sendTransaction(web3.ethGasPrice().send().gasPrice, gas, r.pool, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     // ---- BNB native delegation ----
 
     /** The validator's credit contract as StakeHub reports it; zero means the address is not a validator. */

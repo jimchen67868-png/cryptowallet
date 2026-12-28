@@ -517,6 +517,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, null, liquid)) }) { Text("Liquid stake") }
                                     }
                                 }
+                                if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB) && vm.network == Network.MAINNET) {
+                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Earn") }
+                                }
                                 // Native staking
                                 if (acc.chain == Chain.TRX || acc.chain == Chain.SOL || ((acc.chain == Chain.POL || acc.chain == Chain.BNB) && vm.network == Network.MAINNET)) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
@@ -1293,7 +1296,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 /** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
-    if (chain == Chain.BNB) BnbStakeChoice(vm, activity, chain) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    if (chain == Chain.BASE || chain == Chain.ARB) AaveEarnScreen(vm, activity, chain) else if (chain == Chain.BNB) BnbStakeChoice(vm, activity, chain) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
 }
 
 /** BNB has two ways to stake: the chain's own delegation, or Lista's liquid staking. */
