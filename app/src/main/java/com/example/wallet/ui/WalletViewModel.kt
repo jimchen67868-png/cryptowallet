@@ -1814,6 +1814,7 @@ class WalletViewModel(
     suspend fun validators(chain: Chain): List<com.example.wallet.chain.ValidatorChoice> =
         when (val p = netProvider(chain)) {
             is com.example.wallet.chain.SolanaProvider -> p.validators()
+            is com.example.wallet.chain.TronProvider -> p.validators()
             is com.example.wallet.chain.EthereumProvider -> p.bnbValidators()
             else -> emptyList()
         }

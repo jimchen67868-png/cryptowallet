@@ -38,6 +38,7 @@ fun TronStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                 Spacer(Modifier.width(8.dp))
                 Button(enabled = sun()?.let { it <= if (energy) info.energy else info.bandwidth } == true, onClick = { vm.pendingTron = TronStakeAction.Unfreeze(sun()!!, energy) }) { Text("Unstake") }
             }
+            ValidatorPicker(vm, com.example.wallet.chain.Chain.TRX) { sr = it }
             OutlinedTextField(sr, { sr = it.trim() }, label = { Text("Super Representative address") }, modifier = Modifier.fillMaxWidth())
             Button(enabled = info.power > 0 && sr.length == 34, onClick = { vm.pendingTron = TronStakeAction.Vote(sr, info.power) }) { Text("Vote all ${info.power}") }
             Button(enabled = info.withdrawable > 0, onClick = { vm.pendingTron = TronStakeAction.Withdraw }) { Text("Withdraw") }

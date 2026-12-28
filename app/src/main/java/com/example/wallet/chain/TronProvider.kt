@@ -67,7 +67,7 @@ class TronProvider(
         val c = accountCache
         val now = System.currentTimeMillis()
         if (c != null && c.first == address && now - c.second.first < 3_000) return c.second.second
-        val acc = TronParse.account(JSONObject(Http.get("$apiBase/v1/accounts/$address")))
+        val acc = TronParse.account(JSONObject(patient { Http.get("$apiBase/v1/accounts/$address") }))
         accountCache = address to (now to acc)
         return acc
     }
@@ -90,11 +90,11 @@ class TronProvider(
 
     override suspend fun getHistory(address: String): List<TxRecord> = withContext(Dispatchers.IO) {
         val native = TronParse.nativeHistory(
-            JSONObject(Http.get("$apiBase/v1/accounts/$address/transactions?limit=30&order_by=block_timestamp,desc")), address
+            JSONObject(patient { Http.get("$apiBase/v1/accounts/$address/transactions?limit=30&order_by=block_timestamp,desc") }), address
         )
         val tokens = if (decimalsByContract.isEmpty()) emptyList() else runCatching {
             TronParse.tokenHistory(
-                JSONObject(Http.get("$apiBase/v1/accounts/$address/transactions/trc20?limit=30&order_by=block_timestamp,desc")),
+                JSONObject(patient { Http.get("$apiBase/v1/accounts/$address/transactions/trc20?limit=30&order_by=block_timestamp,desc") }),
                 address, decimalsByContract
             )
         }.getOrDefault(emptyList()) // token history is a bonus: don't hide TRX history if it fails
@@ -107,7 +107,7 @@ class TronProvider(
     private class Resources(val bandwidth: Long, val energy: Long)
 
     private fun chainParams(): Params {
-        val arr = runCatching { JSONObject(Http.get("$apiBase/wallet/getchainparameters")).optJSONArray("chainParameter") }.getOrNull()
+        val arr = runCatching { JSONObject(patient { Http.get("$apiBase/wallet/getchainparameters") }).optJSONArray("chainParameter") }.getOrNull()
         fun find(key: String, default: Long): Long {
             if (arr == null) return default
             for (i in 0 until arr.length()) {
@@ -131,7 +131,23 @@ class TronProvider(
         return Resources(maxOf(0L, bw), maxOf(0L, en))
     }
 
-    private fun post(path: String, body: JSONObject): String = Http.postJson("$apiBase$path", body.toString())
+    private fun post(path: String, body: JSONObject): String = patient { Http.postJson("$apiBase$path", body.toString()) }
+
+    /**
+     * TronGrid without a key answers HTTP 429 and blocks for about 5 s: wait and try again, twice. Repeating a broadcast is harmless,
+     * because it is the same signed transaction with the same id.
+     */
+    private fun <T> patient(call: () -> T): T {
+        repeat(2) {
+            try {
+                return call()
+            } catch (e: Exception) {
+                if (e.message?.contains("HTTP 429") != true) throw e
+                Thread.sleep(5_500)
+            }
+        }
+        return call()
+    }
 
     override suspend fun estimateFee(address: String, to: String, amount: BigDecimal): BigDecimal =
         withContext(Dispatchers.IO) { TronFee.sunToTrx(transferFeeSun(address, to, toSun(amount), null)) }
@@ -153,7 +169,7 @@ class TronProvider(
     }
 
     /** True if [address] has never been activated on chain (a first transfer then burns an extra account-creation fee). */
-    private fun isInactive(address: String): Boolean = TronParse.account(JSONObject(Http.get("$apiBase/v1/accounts/$address"))) == null
+    private fun isInactive(address: String): Boolean = TronParse.account(JSONObject(patient { Http.get("$apiBase/v1/accounts/$address") })) == null
 
     private class TokenEstimate(val feeSun: Long, val feeLimitSun: Long)
 
@@ -218,6 +234,18 @@ class TronProvider(
     }
 
     // ---- Native staking (Stake 2.0) ----
+
+    /** The 27 elected Super Representatives plus the next candidates, by votes. The node gives no APY. */
+    suspend fun validators(): List<ValidatorChoice> = withContext(Dispatchers.IO) {
+        val arr = JSONObject(post("/wallet/listwitnesses", JSONObject().put("visible", true))).getJSONArray("witnesses")
+        (0 until arr.length()).map { arr.getJSONObject(it) }.sortedByDescending { it.optLong("voteCount") }.take(50)
+            .mapIndexed { i, w ->
+                val address = w.getString("address")
+                val votes = w.optLong("voteCount")
+                val name = w.optString("url").removePrefix("https://").removePrefix("http://").trimEnd('/').take(40).ifBlank { address }
+                ValidatorChoice(address, name, "Rank ${i + 1} · $votes votes", votes.toDouble())
+            }
+    }
 
     suspend fun stakeInfo(address: String): TronStakeInfo = withContext(Dispatchers.IO) {
         val reward = JSONObject(post("/wallet/getReward", JSONObject().put("address", address).put("visible", true))).optLong("reward", 0L)
@@ -297,7 +325,7 @@ class TronProvider(
             require(!dest.contentEquals(owner)) { "You can't send to your own address" }
             val contract = TronAddress.decode(token.id) ?: throw IllegalArgumentException("Invalid token contract")
             val raw = toRaw(amount, token.decimals)
-            val have = TronParse.trc20Balances(TronParse.account(JSONObject(Http.get("$apiBase/v1/accounts/$me"))))[token.id]
+            val have = TronParse.trc20Balances(TronParse.account(JSONObject(patient { Http.get("$apiBase/v1/accounts/$me") })))[token.id]
                 ?: BigInteger.ZERO
             if (raw > have) throw IllegalStateException("Amount exceeds your ${token.symbol} balance")
             val est = tokenEstimate(me, token, to, amount)
