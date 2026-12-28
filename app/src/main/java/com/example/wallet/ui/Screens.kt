@@ -570,7 +570,10 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                     if (acc.chain == Chain.SOL && t.symbol in setOf("JitoSOL", "mSOL") && vm.providers.first { it.chain == acc.chain }.supportsSwap) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "SOL")) }) { Text("Unstake") }
                                     }
-                                    if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB) && t.symbol == "wstETH" && vm.network == Network.MAINNET) {
+                                    if (acc.chain == Chain.BNB && t.symbol == "ETH" && vm.network == Network.MAINNET) {
+                                        TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "wstETH")) }) { Text("Liquid stake") }
+                                    }
+                                    if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB || acc.chain == Chain.BNB) && t.symbol == "wstETH" && vm.network == Network.MAINNET) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "ETH")) }) { Text("Unstake") }
                                     }
                                     if (vm.providers.first { it.chain == acc.chain }.supportsSwap) {
@@ -959,6 +962,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val liquidPage = ((chain == Chain.BASE || chain == Chain.ARB) && ((from == null && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))) ||
+            (chain == Chain.BNB && ((from?.symbol == "ETH" && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))) ||
             (chain == Chain.SOL && ((from == null && toSymbol in setOf("JitoSOL", "mSOL")) || (from?.symbol in setOf("JitoSOL", "mSOL") && toSymbol == "SOL")))
         if (liquidPage) {
             LiquidStakeForm(vm, chain, from, toSymbol!!, options, available)

@@ -15,6 +15,7 @@ object EvmTokens {
         TokenInfo("0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39", "LINK", 18)
     )
     val BNB = listOf(
+        TokenInfo("0x26c5e01524d2E6280A48F2c50fF6De7e52E9611C", "wstETH", 18), // Lido deployment, research.lido.fi topic 6012
         TokenInfo("0x55d398326f99059fF775485246999027B3197955", "USDT", 18),
         TokenInfo("0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", "USDC", 18),
         TokenInfo("0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c", "BTCB", 18),
