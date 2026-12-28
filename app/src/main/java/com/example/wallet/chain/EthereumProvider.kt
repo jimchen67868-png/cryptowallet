@@ -2262,6 +2262,59 @@ class EthereumProvider(
         check(route.destAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
     }
 
+    // ---- POL delegation (Ethereum mainnet) ----
+
+    private fun polRead(contract: String, name: String, vararg args: Type<*>): BigInteger {
+        val fn = Function(name, args.toList(), listOf<TypeReference<*>>(TypeReference.create(Uint256::class.java)))
+        return callContract(contract, fn).firstOrNull()?.value as? BigInteger ?: throw IllegalStateException("$name returned nothing")
+    }
+
+    /** The validator's share contract, from the pinned StakeManager, cross-checked against the contract's own id. */
+    private fun polShare(validator: BigInteger): String {
+        check(chain == Chain.ETH && !isTestnet) { "POL staking is on Ethereum mainnet only" }
+        val fn = Function("getValidatorContract", listOf<Type<*>>(Uint256(validator)), listOf<TypeReference<*>>(TypeReference.create(Address::class.java)))
+        val share = callContract(PolStaking.STAKE_MANAGER, fn).firstOrNull()?.value as? String
+        check(share != null && share.drop(2).any { it != '0' }) { "No delegation contract for validator $validator" }
+        check(polRead(share, "validatorId") == validator) { "Validator contract does not match the id" }
+        return share
+    }
+
+    suspend fun polInfo(user: String, validator: BigInteger): PolInfo = withContext(Dispatchers.IO) {
+        val share = polShare(validator)
+        PolInfo(
+            validator,
+            polRead(PolStaking.POL_TOKEN, "balanceOf", Address(user)),
+            polRead(share, "getTotalStake", Address(user)),
+            polRead(share, "getLiquidRewards", Address(user)),
+            polRead(share, "unbondNonces", Address(user))
+        )
+    }
+
+    suspend fun polExecute(seed: ByteArray, validator: BigInteger, action: PolAction): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val share = polShare(validator)
+        val manager = RawTransactionManager(web3, creds, chainId)
+        fun call(name: String, vararg args: BigInteger) =
+            FunctionEncoder.encode(Function(name, args.map { Uint256(it) }, emptyList<TypeReference<*>>()))
+        val data = when (action) {
+            is PolAction.Stake -> {
+                check(polRead(PolStaking.POL_TOKEN, "balanceOf", Address(creds.address)) >= action.wei) { "Not enough POL on Ethereum" }
+                if (allowance(PolStaking.POL_TOKEN, creds.address, PolStaking.STAKE_MANAGER) < action.wei) {
+                    sendApproval(manager, creds.address, PolStaking.POL_TOKEN, PolStaking.STAKE_MANAGER, action.wei)
+                }
+                call("buyVoucherPOL", action.wei, BigInteger.ZERO)
+            }
+            // the POL amount is fixed; the share limit is open because only a slashing would change the rate against you
+            is PolAction.Unstake -> call("sellVoucher_newPOL", action.wei, BigInteger.ONE.shiftLeft(256) - BigInteger.ONE)
+            is PolAction.Claim -> call("unstakeClaimTokens_newPOL", action.nonce)
+            PolAction.Rewards -> call("withdrawRewardsPOL")
+        }
+        val gas = gasForCall(creds.address, share, BigInteger.ZERO, data) // fails here if the contract would refuse
+        val res = manager.sendTransaction(web3.ethGasPrice().send().gasPrice, gas, share, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     private fun allowance(token: String, owner: String, spender: String): BigInteger {
         val fn = Function(
             "allowance",

@@ -250,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -699,6 +699,8 @@ class WalletViewModel(
         pendingListaClaim = null
         listaBalances = null
         tronStake = null
+        polInfo = null
+        pendingPol = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -757,6 +759,8 @@ class WalletViewModel(
         pendingListaClaim = null
         listaBalances = null
         tronStake = null
+        polInfo = null
+        pendingPol = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -1796,6 +1800,44 @@ class WalletViewModel(
                 loadLista(chain)
                 refreshBalances()
             }.onFailure { message = "Claim failed: ${it.message}" }
+        }
+    }
+
+    // ---- POL delegation ----
+
+    var polInfo by mutableStateOf<com.example.wallet.chain.PolInfo?>(null)
+    var pendingPol by mutableStateOf<Pair<com.example.wallet.chain.PolAction, String>?>(null)
+
+    fun loadPol(validator: java.math.BigInteger) {
+        polInfo = null
+        val prov = netProvider(Chain.ETH) as? com.example.wallet.chain.EthereumProvider ?: return
+        val addr = accounts.firstOrNull { it.chain == Chain.ETH }?.address ?: return
+        viewModelScope.launch(guard) {
+            runCatching { prov.polInfo(addr, validator) }.onSuccess { polInfo = it }
+                .onFailure { message = "Could not load validator: ${it.message}" }
+        }
+    }
+
+    fun confirmPol(activity: FragmentActivity) {
+        val action = pendingPol?.first ?: return
+        pendingPol = null
+        val validator = polInfo?.validator ?: return
+        val provider = netProvider(Chain.ETH) as? com.example.wallet.chain.EthereumProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm POL staking")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.polExecute(s, validator, action) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nReload after it is confirmed."
+                polInfo = null
+            }.onFailure { message = "Staking failed: ${it.message}" }
         }
     }
 

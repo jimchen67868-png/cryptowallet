@@ -506,6 +506,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 if (prov.supportsStaking && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
+                                if (acc.chain == Chain.POL && vm.network == Network.MAINNET) {
+                                    TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
+                                }
                                 if (acc.chain == Chain.TRX) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
@@ -1281,7 +1284,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 /** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
-    if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
 }
 
 @Composable
