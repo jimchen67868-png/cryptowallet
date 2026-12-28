@@ -515,6 +515,10 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 if (prov.supportsLista) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
+                                // Base and Arbitrum: liquid staking through a swap into Lido's wstETH
+                                if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB) && prov.supportsSwap && vm.network == Network.MAINNET) {
+                                    TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, null, "wstETH")) }) { Text("Stake") }
+                                }
                                 // Solana: liquid staking through the Jupiter swap, into JitoSOL
                                 if (acc.chain == Chain.SOL && prov.supportsSwap && vm.network == Network.MAINNET) {
                                     TextButton(onClick = { vm.goTo(Screen.Swap(Chain.SOL, null, "JitoSOL")) }) { Text("Stake") }
@@ -564,6 +568,9 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                     } else {
                                     if (acc.chain == Chain.SOL && t.symbol in setOf("JitoSOL", "mSOL") && vm.providers.first { it.chain == acc.chain }.supportsSwap) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "SOL")) }) { Text("Unstake") }
+                                    }
+                                    if ((acc.chain == Chain.BASE || acc.chain == Chain.ARB) && t.symbol == "wstETH" && vm.network == Network.MAINNET) {
+                                        TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t, "ETH")) }) { Text("Unstake") }
                                     }
                                     if (vm.providers.first { it.chain == acc.chain }.supportsSwap) {
                                         TextButton(onClick = { vm.goTo(Screen.Swap(acc.chain, t)) }) { Text("Swap") }
@@ -953,6 +960,10 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
         val lsts = setOf("JitoSOL", "mSOL")
         val staking = chain == Chain.SOL && from == null && toSymbol in lsts
         val unstaking = chain == Chain.SOL && from != null && from.symbol in lsts && toSymbol == "SOL"
+        val l2Stake = (chain == Chain.BASE || chain == Chain.ARB) && ((from == null && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))
+        if (l2Stake) {
+            Text("Staking here means swapping ETH for Lido's wstETH, and unstaking means swapping it back, at the current market price. wstETH gains value against ETH as rewards build up. Each swap has a fee, and you carry the risk of Lido's and the bridge's contracts.", style = MaterialTheme.typography.bodySmall)
+        }
         Text(if (staking) "Stake SOL" else if (unstaking) "Unstake ${from?.symbol}" else "Swap on ${chain.label}", style = MaterialTheme.typography.headlineSmall)
         if (staking) {
             Text("Staking SOL here means swapping it for a liquid staking token, JitoSOL or mSOL. The token stays in your wallet and gains value against SOL as the staking rewards build up, and you can swap it back to SOL at any time. This is a market swap on Jupiter at the current price, not a deposit into the staking pool itself: the rate can differ a little from the pool's own rate, each swap has a network fee, and the token carries the smart-contract risk of its protocol (Jito or Marinade).", style = MaterialTheme.typography.bodySmall)

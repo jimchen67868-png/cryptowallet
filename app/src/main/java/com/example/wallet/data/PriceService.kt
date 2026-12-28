@@ -24,7 +24,7 @@ object CoinIds {
     private val SYMBOL_IDS = mapOf(
         "USDC" to "usd-coin", "USDT" to "tether", "LINK" to "chainlink", "WETH" to "weth", "ARB" to "arbitrum",
         "DAI" to "dai", "WBTC" to "wrapped-bitcoin", "UNI" to "uniswap", "AAVE" to "aave",
-        "BTCB" to "binance-bitcoin", "WBNB" to "wbnb", "ETH" to "ethereum" // "ETH" = the bridged ETH token on BNB Chain
+        "wstETH" to "wrapped-steth", "BTCB" to "binance-bitcoin", "WBNB" to "wbnb", "ETH" to "ethereum" // "ETH" = the bridged ETH token on BNB Chain
     )
 
     private fun curated(chain: Chain, list: List<TokenInfo>): Map<String, String> =

@@ -22,11 +22,13 @@ object EvmTokens {
         TokenInfo("0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", "WBNB", 18)
     )
     val BASE = listOf(
+        TokenInfo("0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452", "wstETH", 18), // docs.lido.fi/deployed-contracts
         TokenInfo("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "USDC", 6),
         TokenInfo("0x4200000000000000000000000000000000000006", "WETH", 18),
         TokenInfo("0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb", "DAI", 18)
     )
     val ARBITRUM = listOf(
+        TokenInfo("0x5979D7b546E38E414F7E9822514be443A4800529", "wstETH", 18), // docs.lido.fi/deployed-contracts
         TokenInfo("0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USDC", 6),
         TokenInfo("0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "USDT", 6),
         TokenInfo("0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "WETH", 18),
