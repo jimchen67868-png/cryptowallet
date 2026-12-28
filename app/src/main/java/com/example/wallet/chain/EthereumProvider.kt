@@ -2262,6 +2262,50 @@ class EthereumProvider(
         check(route.destAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
     }
 
+    // ---- BNB native delegation ----
+
+    /** The validator's credit contract as StakeHub reports it; zero means the address is not a validator. */
+    private fun bnbCredit(operator: String): String {
+        check(chain == Chain.BNB && !isTestnet) { "BNB staking is on BNB Chain mainnet only" }
+        val fn = Function("getValidatorCreditContract", listOf<Type<*>>(Address(operator)), listOf<TypeReference<*>>(TypeReference.create(Address::class.java)))
+        val credit = callContract(BnbStaking.STAKE_HUB, fn).firstOrNull()?.value as? String
+        check(credit != null && credit.drop(2).any { it != '0' }) { "That is not a validator operator address" }
+        return credit
+    }
+
+    suspend fun bnbInfo(user: String, operator: String): BnbInfo = withContext(Dispatchers.IO) {
+        val credit = bnbCredit(operator)
+        BnbInfo(
+            operator,
+            web3.ethGetBalance(user, DefaultBlockParameterName.LATEST).send().balance,
+            polRead(credit, "getPooledBNB", Address(user)),
+            polRead(credit, "claimableUnbondRequest", Address(user))
+        )
+    }
+
+    suspend fun bnbExecute(seed: ByteArray, operator: String, action: BnbAction): String = withContext(Dispatchers.IO) {
+        val creds = credentials(seed)
+        val credit = bnbCredit(operator)
+        fun call(name: String, vararg args: Type<*>) = FunctionEncoder.encode(Function(name, args.toList(), emptyList<TypeReference<*>>()))
+        var value = BigInteger.ZERO
+        val data = when (action) {
+            is BnbAction.Delegate -> { value = action.wei; call("delegate", Address(operator), Bool(false)) }
+            is BnbAction.Undelegate -> {
+                // undelegate takes shares; asking for the whole stake uses every share so no dust is left
+                val all = polRead(credit, "getPooledBNB", Address(creds.address))
+                val shares = if (action.wei >= all) polRead(credit, "balanceOf", Address(creds.address))
+                    else polRead(credit, "getSharesByPooledBNB", Uint256(action.wei))
+                call("undelegate", Address(operator), Uint256(shares))
+            }
+            BnbAction.Claim -> call("claim", Address(operator), Uint256(BigInteger.ZERO)) // 0 = all that are ready
+        }
+        val gas = gasForCall(creds.address, BnbStaking.STAKE_HUB, value, data) // fails here if the contract would refuse
+        val res = RawTransactionManager(web3, creds, chainId)
+            .sendTransaction(web3.ethGasPrice().send().gasPrice, gas, BnbStaking.STAKE_HUB, data, value)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     // ---- POL delegation (Ethereum mainnet) ----
 
     private fun polRead(contract: String, name: String, vararg args: Type<*>): BigInteger {

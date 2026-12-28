@@ -250,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null; pendingSol = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null; pendingPol = null; polInfo = null; pendingSol = null; pendingBnb = null; bnbInfo = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -703,6 +703,8 @@ class WalletViewModel(
         pendingPol = null
         solStakes = null
         pendingSol = null
+        bnbInfo = null
+        pendingBnb = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -765,6 +767,8 @@ class WalletViewModel(
         pendingPol = null
         solStakes = null
         pendingSol = null
+        bnbInfo = null
+        pendingBnb = null
         pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
@@ -1804,6 +1808,45 @@ class WalletViewModel(
                 loadLista(chain)
                 refreshBalances()
             }.onFailure { message = "Claim failed: ${it.message}" }
+        }
+    }
+
+    // ---- BNB native delegation ----
+
+    var bnbInfo by mutableStateOf<com.example.wallet.chain.BnbInfo?>(null)
+    var pendingBnb by mutableStateOf<Pair<com.example.wallet.chain.BnbAction, String>?>(null)
+
+    fun loadBnb(operator: String) {
+        bnbInfo = null
+        val prov = netProvider(Chain.BNB) as? com.example.wallet.chain.EthereumProvider ?: return
+        val addr = accounts.firstOrNull { it.chain == Chain.BNB }?.address ?: return
+        viewModelScope.launch(guard) {
+            runCatching { prov.bnbInfo(addr, operator) }.onSuccess { bnbInfo = it }
+                .onFailure { message = "Could not load validator: ${it.message}" }
+        }
+    }
+
+    fun confirmBnb(activity: FragmentActivity) {
+        val action = pendingBnb?.first ?: return
+        pendingBnb = null
+        val operator = bnbInfo?.operator ?: return
+        val provider = netProvider(Chain.BNB) as? com.example.wallet.chain.EthereumProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm BNB staking")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.bnbExecute(s, operator, action) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nLoad again after it is confirmed."
+                bnbInfo = null
+                refreshBalances()
+            }.onFailure { message = "Staking failed: ${it.message}" }
         }
     }
 
