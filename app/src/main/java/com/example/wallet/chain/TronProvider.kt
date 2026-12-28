@@ -217,6 +217,19 @@ class TronProvider(
         broadcast(kp, raw)
     }
 
+    // ---- Native staking (Stake 2.0) ----
+
+    suspend fun stakeInfo(address: String): TronStakeInfo = withContext(Dispatchers.IO) {
+        val reward = JSONObject(post("/wallet/getReward", JSONObject().put("address", address).put("visible", true))).optLong("reward", 0L)
+        TronStakeInfo.parse(account(address), reward, System.currentTimeMillis())
+    }
+
+    suspend fun stake(seed: ByteArray, action: TronStakeAction): String = withContext(Dispatchers.IO) {
+        val kp = keyPair(seed)
+        val ref = latestBlock()
+        broadcast(kp, TronTx.stakeRaw(ref.bytes, ref.hash, ref.expirationMs, ref.timestampMs, TronAddress.fromKeyPair(kp), action))
+    }
+
     // ---- THORChain swaps (mainnet) ----
 
     override val supportsBridge: Boolean get() = thor != null || near != null

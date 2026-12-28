@@ -92,6 +92,26 @@ object TronTx {
         return raw(refBlockBytes, refBlockHash, expirationMs, timestampMs, TYPE_TRIGGER, URL_TRIGGER, trigger, feeLimitSun, null)
     }
 
+    /** Stake 2.0 and voting. Built locally, so the node chooses neither amounts nor addresses. */
+    fun stakeRaw(refBytes: ByteArray, refHash: ByteArray, expirationMs: Long, timestampMs: Long, owner: ByteArray, action: TronStakeAction): ByteArray {
+        require(owner.size == TronAddress.SIZE) { "Bad address length" }
+        // resource BANDWIDTH = 0 is the protobuf default and is left out; ENERGY = 1
+        fun res(energy: Boolean) = if (energy) vi(3, 1) else ByteArray(0)
+        fun amount(sun: Long) = vi(2, sun.also { require(it >= TronFee.SUN_PER_TRX) { "The minimum is 1 TRX" } })
+        val (type, name, body) = when (action) {
+            is TronStakeAction.Freeze -> Triple(54L, "FreezeBalanceV2Contract", amount(action.sun) + res(action.energy))
+            is TronStakeAction.Unfreeze -> Triple(55L, "UnfreezeBalanceV2Contract", amount(action.sun) + res(action.energy))
+            TronStakeAction.Withdraw -> Triple(56L, "WithdrawExpireUnfreezeContract", ByteArray(0))
+            TronStakeAction.Claim -> Triple(13L, "WithdrawBalanceContract", ByteArray(0))
+            is TronStakeAction.Vote -> {
+                val sr = requireNotNull(TronAddress.decode(action.sr)) { "Invalid Super Representative address" }
+                require(action.votes > 0) { "Stake TRX before voting" }
+                Triple(4L, "VoteWitnessContract", ld(2, ld(1, sr) + vi(2, action.votes)))
+            }
+        }
+        return raw(refBytes, refHash, expirationMs, timestampMs, type, "type.googleapis.com/protocol.$name", ld(1, owner) + body, null, null)
+    }
+
     private fun raw(
         refBytes: ByteArray, refHash: ByteArray, expirationMs: Long, timestampMs: Long,
         type: Long, typeUrl: String, value: ByteArray, feeLimit: Long?, memo: ByteArray?

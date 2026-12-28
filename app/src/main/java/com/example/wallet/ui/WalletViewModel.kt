@@ -250,7 +250,7 @@ class WalletViewModel(
     fun goTo(s: Screen) { screen = s }
 
     fun back() {
-        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null }
+        if (screen is Screen.Stake) { pendingStake = null; pendingUnstake = null; pendingClaim = null; pendingRocketStake = null; pendingRocketBurn = null; pendingListaStake = null; pendingListaUnstake = null; pendingListaClaim = null; pendingTron = null }
         screen = when (screen) {
             is Screen.Receive, is Screen.Send, is Screen.History, is Screen.Swap, is Screen.Bridge, is Screen.Stake, Screen.Connect -> Screen.Home
             Screen.ConfirmBackup -> Screen.ShowBackup
@@ -698,6 +698,8 @@ class WalletViewModel(
         pendingListaUnstake = null
         pendingListaClaim = null
         listaBalances = null
+        tronStake = null
+        pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
         stakedBalance = null
@@ -754,6 +756,8 @@ class WalletViewModel(
         pendingListaUnstake = null
         pendingListaClaim = null
         listaBalances = null
+        tronStake = null
+        pendingTron = null
         listaWithdrawals = emptyList()
         withdrawals = emptyList()
         stakedBalance = null
@@ -1792,6 +1796,44 @@ class WalletViewModel(
                 loadLista(chain)
                 refreshBalances()
             }.onFailure { message = "Claim failed: ${it.message}" }
+        }
+    }
+
+    // ---- Tron native staking ----
+
+    var tronStake by mutableStateOf<com.example.wallet.chain.TronStakeInfo?>(null)
+        private set
+    var pendingTron by mutableStateOf<com.example.wallet.chain.TronStakeAction?>(null)
+
+    fun loadTronStake() {
+        val prov = netProvider(Chain.TRX) as? com.example.wallet.chain.TronProvider ?: return
+        val addr = accounts.firstOrNull { it.chain == Chain.TRX }?.address ?: return
+        viewModelScope.launch(guard) {
+            runCatching { prov.stakeInfo(addr) }.onSuccess { tronStake = it }
+                .onFailure { message = "Could not load staking: ${it.message}" }
+        }
+    }
+
+    fun confirmTron(activity: FragmentActivity) {
+        val action = pendingTron ?: return
+        pendingTron = null
+        val provider = netProvider(Chain.TRX) as? com.example.wallet.chain.TronProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm Tron staking")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.stake(s, action) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nCheck it succeeded, then reopen this screen."
+                loadTronStake()
+                refreshBalances()
+            }.onFailure { message = "Staking failed: ${it.message}" }
         }
     }
 
