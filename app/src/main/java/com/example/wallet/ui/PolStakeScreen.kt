@@ -27,7 +27,7 @@ fun PolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         vm.polInfo?.let { i ->
             Text("Validator ${i.validator}\nAvailable: ${pol(i.liquid)}\nStaked: ${pol(i.staked)}\nRewards: ${pol(i.rewards)}")
             OutlinedTextField(amount, { amount = it }, label = { Text("Amount (POL)") })
-            Button(enabled = wei != null && wei <= i.liquid, onClick = { vm.pendingPol = PolAction.Stake(wei!!) to "Stake ${pol(wei)} with validator ${i.validator}. An approval for exactly this amount may be sent first." }) { Text("Stake") }
+            Button(enabled = wei != null, onClick = { vm.pendingPol = PolAction.Stake(wei!!) to "Stake ${pol(wei)} with validator ${i.validator}. An approval for exactly this amount may be sent first." }) { Text("Stake") }
             Button(enabled = wei != null && wei <= i.staked, onClick = { vm.pendingPol = PolAction.Unstake(wei!!) to "Unstake ${pol(wei)} from validator ${i.validator}" }) { Text("Unstake") }
             Button(enabled = i.rewards.signum() > 0, onClick = { vm.pendingPol = PolAction.Rewards to "Claim ${pol(i.rewards)} of rewards" }) { Text("Claim rewards") }
             var n = i.lastNonce
@@ -40,12 +40,15 @@ fun PolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             }
         }
     }
-    vm.pendingPol?.let { (_, text) ->
+    vm.pendingPol?.let { (action, text) ->
+        val liquid = vm.polInfo?.liquid ?: java.math.BigInteger.ZERO
+        val over = action is PolAction.Stake && action.wei > liquid
+        val preview = if (over) "\n\nPreview only, nothing can be sent: the amount is more than your POL on Ethereum." else ""
         AlertDialog(
             onDismissRequest = { vm.pendingPol = null },
             title = { Text("Review") },
-            text = { Text(text) },
-            confirmButton = { TextButton(enabled = !vm.sending, onClick = { vm.confirmPol(activity) }) { Text("Confirm") } },
+            text = { Text(text + preview) },
+            confirmButton = { TextButton(enabled = !vm.sending && !over, onClick = { vm.confirmPol(activity) }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { vm.pendingPol = null }) { Text("Cancel") } }
         )
     }

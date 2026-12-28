@@ -19,7 +19,7 @@ fun TronStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var energy by remember { mutableStateOf(true) }
     val info = vm.tronStake
     fun trx(sun: Long) = TronFee.sunToTrx(sun).stripTrailingZeros().toPlainString() + " TRX"
-    fun sun() = amount.trim().toBigDecimalOrNull()?.let { runCatching { it.movePointRight(6).longValueExact() }.getOrNull() }
+    fun sun() = amount.trim().replace(',', '.').toBigDecimalOrNull()?.let { runCatching { it.movePointRight(6).longValueExact() }.getOrNull() }
         ?.takeIf { it >= TronFee.SUN_PER_TRX }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
@@ -33,8 +33,16 @@ fun TronStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                 FilterChip(selected = !energy, onClick = { energy = false }, label = { Text("Bandwidth") })
             }
             OutlinedTextField(amount, { amount = it }, label = { Text("Amount (TRX)") }, modifier = Modifier.fillMaxWidth())
+            val value = sun()
+            val problem = when {
+                amount.isBlank() -> "Enter an amount to enable Stake."
+                value == null -> "Enter a number of at least 1 TRX."
+                value > info.liquid -> "Over your balance: Stake shows a preview only."
+                else -> null
+            }
+            problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row {
-                Button(enabled = sun()?.let { it <= info.liquid } == true, onClick = { vm.pendingTron = TronStakeAction.Freeze(sun()!!, energy) }) { Text("Stake") }
+                Button(enabled = sun() != null, onClick = { vm.pendingTron = TronStakeAction.Freeze(sun()!!, energy) }) { Text("Stake") }
                 Spacer(Modifier.width(8.dp))
                 Button(enabled = sun()?.let { it <= if (energy) info.energy else info.bandwidth } == true, onClick = { vm.pendingTron = TronStakeAction.Unfreeze(sun()!!, energy) }) { Text("Unstake") }
             }
@@ -46,11 +54,13 @@ fun TronStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         }
     }
     vm.pendingTron?.let { a ->
+        val short = if (a is TronStakeAction.Freeze && info != null) (a.sun - info.liquid).coerceAtLeast(0) else 0L
+        val preview = if (short > 0 && info != null) "\n\nPreview only, nothing can be sent: you are ${trx(short)} short. After staking this you would have ${info.power + (a as TronStakeAction.Freeze).sun / TronFee.SUN_PER_TRX} TRON Power." else ""
         AlertDialog(
             onDismissRequest = { vm.pendingTron = null },
             title = { Text("Review") },
-            text = { Text(a.describe()) },
-            confirmButton = { TextButton(enabled = !vm.sending, onClick = { vm.confirmTron(activity) }) { Text("Confirm") } },
+            text = { Text(a.describe() + preview) },
+            confirmButton = { TextButton(enabled = !vm.sending && short == 0L, onClick = { vm.confirmTron(activity) }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { vm.pendingTron = null }) { Text("Cancel") } }
         )
     }

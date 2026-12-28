@@ -29,17 +29,20 @@ fun BnbStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         vm.bnbInfo?.let { i ->
             Text("Available: ${bnb(i.liquid)}\nStaked: ${bnb(i.staked)}\nMinimum stake: ${bnb(i.minimum)}\nRequests ready to claim: ${i.claimable}")
             OutlinedTextField(amount, { amount = it }, label = { Text("Amount (BNB)") })
-            Button(enabled = wei != null && wei >= i.minimum && wei < i.liquid, onClick = { vm.pendingBnb = BnbAction.Delegate(wei!!) to "Stake ${bnb(wei)} with validator ${i.operator}" }) { Text("Stake") }
+            Button(enabled = wei != null && wei >= i.minimum, onClick = { vm.pendingBnb = BnbAction.Delegate(wei!!) to "Stake ${bnb(wei)} with validator ${i.operator}" }) { Text("Stake") }
             Button(enabled = wei != null && wei <= i.staked, onClick = { vm.pendingBnb = BnbAction.Undelegate(wei!!) to "Unstake ${bnb(wei)} from ${i.operator}. Claim it after 7 days." }) { Text("Unstake") }
             Button(enabled = i.claimable.signum() > 0, onClick = { vm.pendingBnb = BnbAction.Claim to "Claim all ready BNB from ${i.operator} to your address" }) { Text("Claim") }
         }
     }
-    vm.pendingBnb?.let { (_, text) ->
+    vm.pendingBnb?.let { (action, text) ->
+        // the whole balance cannot be staked, because the fee is paid from it too
+        val over = action is BnbAction.Delegate && action.wei >= (vm.bnbInfo?.liquid ?: BigInteger.ZERO)
+        val preview = if (over) "\n\nPreview only, nothing can be sent: the amount plus the fee is more than your balance." else ""
         AlertDialog(
             onDismissRequest = { vm.pendingBnb = null },
             title = { Text("Review") },
-            text = { Text(text) },
-            confirmButton = { TextButton(enabled = !vm.sending, onClick = { vm.confirmBnb(activity) }) { Text("Confirm") } },
+            text = { Text(text + preview) },
+            confirmButton = { TextButton(enabled = !vm.sending && !over, onClick = { vm.confirmBnb(activity) }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { vm.pendingBnb = null }) { Text("Cancel") } }
         )
     }
