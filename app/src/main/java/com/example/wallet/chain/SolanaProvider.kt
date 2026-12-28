@@ -76,7 +76,14 @@ class SolanaProvider(
     private fun rpc(method: String, params: String): JSONObject {
         val body = """{"jsonrpc":"2.0","id":1,"method":"$method","params":$params}"""
         val json = JSONObject(Http.postJson(rpcUrl, body))
-        if (json.has("error")) throw IllegalStateException(json.getJSONObject("error").optString("message"))
+        if (json.has("error")) {
+            // a failed simulation carries the real reason in data.err and data.logs
+            val error = json.getJSONObject("error")
+            val data = error.optJSONObject("data")
+            val logs = data?.optJSONArray("logs")?.let { a -> (maxOf(0, a.length() - 4) until a.length()).joinToString("\n") { a.getString(it) } }
+            val detail = listOfNotNull(data?.opt("err")?.toString(), logs?.ifBlank { null }).joinToString("\n")
+            throw IllegalStateException(error.optString("message") + if (detail.isEmpty()) "" else "\n$detail")
+        }
         return json
     }
 
@@ -308,7 +315,7 @@ class SolanaProvider(
             // 4. Sign and send.
             val signed = SolanaTx.signSwapTransaction(raw, sk, pk)
             val b64 = Base64.getEncoder().encodeToString(signed)
-            val sig = rpc("sendTransaction", """["$b64",{"encoding":"base64"}]""").getString("result")
+            val sig = rpc("sendTransaction", """["$b64",{"encoding":"base64","preflightCommitment":"confirmed"}]""").getString("result")
             SwapResult(emptyList(), sig)
         } finally {
             sk.fill(0)
@@ -553,6 +560,13 @@ class SolanaProvider(
                     val min = rpc("getStakeMinimumDelegation", "[]").getJSONObject("result").getLong("value")
                     check(action.lamports >= min) { "The minimum stake is ${lamportsToSol(min)} SOL" }
                     val rent = rpc("getMinimumBalanceForRentExemption", "[${SolStaking.SPACE}]").getLong("result")
+                    val balance = rpc("getBalance", """["${Base58.encode(pk)}"]""").getJSONObject("result").getLong("value")
+                    val left = balance - action.lamports - rent - SIGNATURE_FEE_LAMPORTS
+                    // the wallet must end empty or still hold the rent minimum of a plain account
+                    val keep = rpc("getMinimumBalanceForRentExemption", "[0]").getLong("result")
+                    check(left == 0L || left >= keep) {
+                        "Not enough SOL. The most you can stake now is about ${lamportsToSol(maxOf(0L, balance - rent - SIGNATURE_FEE_LAMPORTS - keep))} SOL"
+                    }
                     // the rent reserve goes on top, so the whole entered amount is delegated
                     SolStaking.stake(pk, slot, action.lamports + rent, vote)
                 }

@@ -1865,11 +1865,16 @@ class WalletViewModel(
     var solStakes by mutableStateOf<List<com.example.wallet.chain.SolStakeAccount>?>(null)
     var pendingSol by mutableStateOf<Pair<com.example.wallet.chain.SolStakeAction, String>?>(null)
 
+    /** SOL balance in lamports, for the over-balance preview. */
+    var solLiquid by mutableStateOf<Long?>(null)
+
     fun loadSolStakes() {
         val prov = netProvider(Chain.SOL) as? com.example.wallet.chain.SolanaProvider ?: return
         val addr = accounts.firstOrNull { it.chain == Chain.SOL }?.address ?: return
         solStakes = null
+        solLiquid = null
         viewModelScope.launch(guard) {
+            runCatching { prov.getBalance(addr).movePointRight(9).toLong() }.onSuccess { solLiquid = it }
             runCatching { prov.stakeAccounts(addr) }.onSuccess { solStakes = it }
                 .onFailure { message = "Could not load stakes: ${it.message}" }
         }

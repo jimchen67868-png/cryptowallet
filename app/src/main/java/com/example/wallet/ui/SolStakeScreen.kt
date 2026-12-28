@@ -17,7 +17,7 @@ fun SolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var amount by remember { mutableStateOf("") }
     var vote by remember { mutableStateOf("") }
     fun sol(l: Long) = BigDecimal.valueOf(l, 9).stripTrailingZeros().toPlainString() + " SOL"
-    val lamports = amount.trim().toBigDecimalOrNull()?.let { runCatching { it.movePointRight(9).longValueExact() }.getOrNull() }?.takeIf { it > 0 }
+    val lamports = amount.trim().replace(',', '.').toBigDecimalOrNull()?.let { runCatching { it.movePointRight(9).longValueExact() }.getOrNull() }?.takeIf { it > 0 }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake SOL", style = MaterialTheme.typography.headlineSmall)
@@ -28,6 +28,7 @@ fun SolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         Button(enabled = lamports != null && vote.length in 32..44, onClick = {
             vm.pendingSol = SolStakeAction.Stake(lamports!!, vote) to "Stake ${sol(lamports)} with vote account $vote. A small rent deposit is added and comes back when you withdraw."
         }) { Text("Stake") }
+        vm.solLiquid?.let { Text("Available: ${sol(it)}") }
         TextButton(onClick = { vm.loadSolStakes() }) { Text("Refresh") }
         val list = vm.solStakes
         if (list == null) Text("Loading...") else if (list.isEmpty()) Text("No stake accounts yet.")
@@ -40,12 +41,16 @@ fun SolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
             }
         }
     }
-    vm.pendingSol?.let { (_, text) ->
+    vm.pendingSol?.let { (action, text) ->
+        // rent deposit (about 0.0023 SOL) and fee come on top; the send itself checks the exact figures
+        val liquid = vm.solLiquid
+        val over = action is SolStakeAction.Stake && liquid != null && action.lamports > liquid - 2_300_000L
+        val preview = if (over && liquid != null) "\n\nPreview only, nothing can be sent: with the rent deposit and fee this is more than your ${sol(liquid)}." else ""
         AlertDialog(
             onDismissRequest = { vm.pendingSol = null },
             title = { Text("Review") },
-            text = { Text(text) },
-            confirmButton = { TextButton(enabled = !vm.sending, onClick = { vm.confirmSol(activity) }) { Text("Confirm") } },
+            text = { Text(text + preview) },
+            confirmButton = { TextButton(enabled = !vm.sending && !over, onClick = { vm.confirmSol(activity) }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { vm.pendingSol = null }) { Text("Cancel") } }
         )
     }
