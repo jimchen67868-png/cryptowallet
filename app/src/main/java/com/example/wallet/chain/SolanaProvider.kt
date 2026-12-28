@@ -512,7 +512,7 @@ class SolanaProvider(
         (0 until arr.length()).map { arr.getJSONObject(it) }.sortedByDescending { it.getLong("activatedStake") }.take(50).map {
             val vote = it.getString("votePubkey")
             val stake = it.getLong("activatedStake") / 1e9
-            ValidatorChoice(vote, vote.take(8) + "…" + vote.takeLast(6), "Commission ${it.getInt("commission")}% · %.0f SOL staked".format(stake), stake)
+            ValidatorChoice(vote, vote.take(8) + "…" + vote.takeLast(6), "Commission ${it.getInt("commission")}%% · %.0f SOL staked".format(stake), stake)
         }
     }
 

@@ -20,6 +20,7 @@ internal object ScreenMemory {
         is Screen.History -> if (s.staking) null else "history|${s.chain.name}"
         is Screen.Swap -> "swap|${s.chain.name}"
         is Screen.Bridge -> "bridge|${s.chain.name}"
+        is Screen.Stake -> "stake|${s.chain.name}"
         else -> null
     }
 
@@ -41,6 +42,7 @@ internal object ScreenMemory {
             "history" -> chain?.let { Screen.History(it) }
             "swap" -> chain?.let { Screen.Swap(it) }
             "bridge" -> chain?.let { Screen.Bridge(it) }
+            "stake" -> chain?.let { Screen.Stake(it) }
             else -> null
         }
     }
@@ -52,6 +54,7 @@ internal object ScreenMemory {
         is Screen.History -> s.chain
         is Screen.Swap -> s.chain
         is Screen.Bridge -> s.chain
+        is Screen.Stake -> s.chain
         else -> null
     }
 }

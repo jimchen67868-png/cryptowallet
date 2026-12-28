@@ -27,9 +27,9 @@ fun BnbStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         OutlinedTextField(operator, { operator = it.trim(); vm.bnbInfo = null }, label = { Text("Validator operator address") }, modifier = Modifier.fillMaxWidth())
         Button(enabled = operator.length == 42 && operator.startsWith("0x"), onClick = { vm.loadBnb(operator) }) { Text("Load") }
         vm.bnbInfo?.let { i ->
-            Text("Available: ${bnb(i.liquid)}\nStaked: ${bnb(i.staked)}\nRequests ready to claim: ${i.claimable}")
+            Text("Available: ${bnb(i.liquid)}\nStaked: ${bnb(i.staked)}\nMinimum stake: ${bnb(i.minimum)}\nRequests ready to claim: ${i.claimable}")
             OutlinedTextField(amount, { amount = it }, label = { Text("Amount (BNB)") })
-            Button(enabled = wei != null && wei < i.liquid, onClick = { vm.pendingBnb = BnbAction.Delegate(wei!!) to "Stake ${bnb(wei)} with validator ${i.operator}" }) { Text("Stake") }
+            Button(enabled = wei != null && wei >= i.minimum && wei < i.liquid, onClick = { vm.pendingBnb = BnbAction.Delegate(wei!!) to "Stake ${bnb(wei)} with validator ${i.operator}" }) { Text("Stake") }
             Button(enabled = wei != null && wei <= i.staked, onClick = { vm.pendingBnb = BnbAction.Undelegate(wei!!) to "Unstake ${bnb(wei)} from ${i.operator}. Claim it after 7 days." }) { Text("Unstake") }
             Button(enabled = i.claimable.signum() > 0, onClick = { vm.pendingBnb = BnbAction.Claim to "Claim all ready BNB from ${i.operator} to your address" }) { Text("Claim") }
         }

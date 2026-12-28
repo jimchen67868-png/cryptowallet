@@ -13,4 +13,4 @@ sealed class BnbAction {
     object Claim : BnbAction()
 }
 
-data class BnbInfo(val operator: String, val liquid: BigInteger, val staked: BigInteger, val claimable: BigInteger)
+data class BnbInfo(val operator: String, val liquid: BigInteger, val staked: BigInteger, val claimable: BigInteger, val minimum: BigInteger)

@@ -2282,7 +2282,7 @@ class EthereumProvider(
         )
         val operators = (callContract(BnbStaking.STAKE_HUB, list).first().value as List<*>).map { (it as Address).value }
         val yesterday = Uint256(BigInteger.valueOf(System.currentTimeMillis() / 86_400_000L - 1))
-        operators.mapNotNull { op ->
+        operators.chunked(6).flatMap { group -> coroutineScope { group.map { op -> async {
             runCatching {
                 val reward = polRead(BnbStaking.STAKE_HUB, "getValidatorRewardRecord", Address(op), yesterday)
                 val pooled = polRead(BnbStaking.STAKE_HUB, "getValidatorTotalPooledBNBRecord", Address(op), yesterday)
@@ -2290,7 +2290,7 @@ class EthereumProvider(
                 val name = runCatching { bnbMoniker(op) }.getOrDefault(op)
                 ValidatorChoice(op, name, "APY about %.2f%% · %.0f BNB staked".format(apy, pooled.toDouble() / 1e18), apy)
             }.getOrNull()
-        }.sortedByDescending { it.rank }
+        } }.awaitAll() } }.filterNotNull().sortedByDescending { it.rank }
     }
 
     /** First string of the Description struct returned by getValidatorDescription. */
@@ -2311,7 +2311,8 @@ class EthereumProvider(
             operator,
             web3.ethGetBalance(user, DefaultBlockParameterName.LATEST).send().balance,
             polRead(credit, "getPooledBNB", Address(user)),
-            polRead(credit, "claimableUnbondRequest", Address(user))
+            polRead(credit, "claimableUnbondRequest", Address(user)),
+            polRead(BnbStaking.STAKE_HUB, "minDelegationBNBChange")
         )
     }
 
@@ -2321,7 +2322,12 @@ class EthereumProvider(
         fun call(name: String, vararg args: Type<*>) = FunctionEncoder.encode(Function(name, args.toList(), emptyList<TypeReference<*>>()))
         var value = BigInteger.ZERO
         val data = when (action) {
-            is BnbAction.Delegate -> { value = action.wei; call("delegate", Address(operator), Bool(false)) }
+            is BnbAction.Delegate -> {
+                val min = polRead(BnbStaking.STAKE_HUB, "minDelegationBNBChange")
+                check(action.wei >= min) { "The minimum stake is ${java.math.BigDecimal(min, 18).stripTrailingZeros().toPlainString()} BNB" }
+                value = action.wei
+                call("delegate", Address(operator), Bool(false))
+            }
             is BnbAction.Undelegate -> {
                 // undelegate takes shares; asking for the whole stake uses every share so no dust is left
                 val all = polRead(credit, "getPooledBNB", Address(creds.address))
