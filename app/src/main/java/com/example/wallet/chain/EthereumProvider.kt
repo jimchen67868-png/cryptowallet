@@ -2273,6 +2273,38 @@ class EthereumProvider(
         return credit
     }
 
+    suspend fun bnbValidators(): List<ValidatorChoice> = withContext(Dispatchers.IO) {
+        check(chain == Chain.BNB && !isTestnet) { "BNB staking is on BNB Chain mainnet only" }
+        val addresses = object : TypeReference<org.web3j.abi.datatypes.DynamicArray<Address>>() {}
+        val list = Function(
+            "getValidators", listOf<Type<*>>(Uint256(BigInteger.ZERO), Uint256(BigInteger.valueOf(100))),
+            listOf<TypeReference<*>>(addresses, object : TypeReference<org.web3j.abi.datatypes.DynamicArray<Address>>() {}, TypeReference.create(Uint256::class.java))
+        )
+        val operators = (callContract(BnbStaking.STAKE_HUB, list).first().value as List<*>).map { (it as Address).value }
+        val yesterday = Uint256(BigInteger.valueOf(System.currentTimeMillis() / 86_400_000L - 1))
+        operators.mapNotNull { op ->
+            runCatching {
+                val reward = polRead(BnbStaking.STAKE_HUB, "getValidatorRewardRecord", Address(op), yesterday)
+                val pooled = polRead(BnbStaking.STAKE_HUB, "getValidatorTotalPooledBNBRecord", Address(op), yesterday)
+                val apy = bnbApy(reward.toDouble(), pooled.toDouble())
+                val name = runCatching { bnbMoniker(op) }.getOrDefault(op)
+                ValidatorChoice(op, name, "APY about %.2f%% · %.0f BNB staked".format(apy, pooled.toDouble() / 1e18), apy)
+            }.getOrNull()
+        }.sortedByDescending { it.rank }
+    }
+
+    /** First string of the Description struct returned by getValidatorDescription. */
+    private fun bnbMoniker(operator: String): String {
+        val data = FunctionEncoder.encode(Function("getValidatorDescription", listOf<Type<*>>(Address(operator)), emptyList<TypeReference<*>>()))
+        val hex = ethCallRaw(BnbStaking.STAKE_HUB, data).removePrefix("0x")
+        fun word(at: Int) = hex.substring(at * 2, at * 2 + 64).toBigInteger(16).toInt()
+        val tuple = word(0)
+        val text = tuple + word(tuple)
+        val length = word(text).coerceAtMost(64)
+        val bytes = ByteArray(length) { hex.substring((text + 32 + it) * 2, (text + 34 + it) * 2).toInt(16).toByte() }
+        return String(bytes, Charsets.UTF_8).filter { !it.isISOControl() }.ifBlank { operator }
+    }
+
     suspend fun bnbInfo(user: String, operator: String): BnbInfo = withContext(Dispatchers.IO) {
         val credit = bnbCredit(operator)
         BnbInfo(

@@ -22,6 +22,8 @@ fun BnbStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake BNB", style = MaterialTheme.typography.headlineSmall)
         Text("Native delegation to a validator you choose. The usual minimum is 1 BNB. Unstaked BNB can be claimed after 7 days. Validators can be slashed. Keep some BNB for fees.")
+        ValidatorPicker(vm, com.example.wallet.chain.Chain.BNB) { operator = it; vm.loadBnb(it) }
+        Text("APY is an estimate from yesterday's reward. It changes daily and is not guaranteed.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(operator, { operator = it.trim(); vm.bnbInfo = null }, label = { Text("Validator operator address") }, modifier = Modifier.fillMaxWidth())
         Button(enabled = operator.length == 42 && operator.startsWith("0x"), onClick = { vm.loadBnb(operator) }) { Text("Load") }
         vm.bnbInfo?.let { i ->

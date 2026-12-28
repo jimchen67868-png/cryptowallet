@@ -506,6 +506,16 @@ class SolanaProvider(
             }
         }
 
+    /** Largest active validators. The RPC gives commission and stake, not APY. */
+    suspend fun validators(): List<ValidatorChoice> = withContext(Dispatchers.IO) {
+        val arr = rpc("getVoteAccounts", "[]").getJSONObject("result").getJSONArray("current")
+        (0 until arr.length()).map { arr.getJSONObject(it) }.sortedByDescending { it.getLong("activatedStake") }.take(50).map {
+            val vote = it.getString("votePubkey")
+            val stake = it.getLong("activatedStake") / 1e9
+            ValidatorChoice(vote, vote.take(8) + "…" + vote.takeLast(6), "Commission ${it.getInt("commission")}% · %.0f SOL staked".format(stake), stake)
+        }
+    }
+
     /** The wallet's own stake accounts (slots derived from the key). */
     suspend fun stakeAccounts(address: String): List<SolStakeAccount> = withContext(Dispatchers.IO) {
         val owner = Base58.decode(address)!!
