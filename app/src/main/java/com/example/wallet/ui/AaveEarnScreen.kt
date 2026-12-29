@@ -17,13 +17,14 @@ fun AaveEarnScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain
     var symbol by remember { mutableStateOf("USDC") }
     var amount by remember { mutableStateOf("") }
     LaunchedEffect(chain, symbol) { vm.loadAave(chain, symbol) }
-    fun show(v: BigInteger) = BigDecimal(v, 6).stripTrailingZeros().toPlainString() + " " + symbol
+    val decimals = vm.aaveInfo?.decimals ?: 6
+    fun show(v: BigInteger) = BigDecimal(v, decimals).stripTrailingZeros().toPlainString() + " " + symbol
     val units = amount.trim().replace(',', '.').toBigDecimalOrNull()
-        ?.let { runCatching { it.movePointRight(6).toBigIntegerExact() }.getOrNull() }?.takeIf { it.signum() > 0 }
+        ?.let { runCatching { it.movePointRight(decimals).toBigIntegerExact() }.getOrNull() }?.takeIf { it.signum() > 0 }
     Column(Modifier.fillMaxSize().verticalScroll(keptScroll()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Aave Earn", style = MaterialTheme.typography.headlineSmall)
-        Text("This lends your tokens through Aave, a third-party protocol. The rate changes and is not guaranteed. A contract failure or bad debt can lose funds, a busy pool can delay withdrawal, and the token issuer can freeze tokens. You need ETH for fees.")
+        Text("This lends your tokens through Aave, a third-party protocol. The rate changes and is not guaranteed. A contract failure or bad debt can lose funds, a busy pool can delay withdrawal, and the token issuer can freeze tokens. Fees are paid in this chain's own coin.")
         Row {
             listOf("USDC", "USDT").forEach {
                 FilterChip(selected = symbol == it, onClick = { symbol = it; amount = "" }, label = { Text(it) })
@@ -40,7 +41,7 @@ fun AaveEarnScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain
                 Button(enabled = units != null, onClick = { vm.pendingAave = units!! to true }) { Text("Deposit") }
                 Spacer(Modifier.width(8.dp))
                 Button(enabled = units != null && units <= i.deposited, onClick = { vm.pendingAave = units!! to false }) { Text("Withdraw") }
-                TextButton(enabled = i.deposited.signum() > 0, onClick = { amount = BigDecimal(i.deposited, 6).toPlainString() }) { Text("Max") }
+                TextButton(enabled = i.deposited.signum() > 0, onClick = { amount = BigDecimal(i.deposited, i.decimals).toPlainString() }) { Text("Max") }
             }
         }
     }

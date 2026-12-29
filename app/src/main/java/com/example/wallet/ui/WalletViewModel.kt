@@ -1853,9 +1853,14 @@ class WalletViewModel(
     /** (amount, true to deposit or false to withdraw) */
     var pendingAave by mutableStateOf<Pair<java.math.BigInteger, Boolean>?>(null)
 
-    private fun aaveToken(chain: Chain, symbol: String): String? =
-        (if (chain == Chain.BASE) com.example.wallet.data.EvmTokens.BASE else com.example.wallet.data.EvmTokens.ARBITRUM)
-            .firstOrNull { it.symbol == symbol }?.address
+    private fun aaveToken(chain: Chain, symbol: String) = when (chain) {
+        Chain.BASE -> com.example.wallet.data.EvmTokens.BASE
+        Chain.ARB -> com.example.wallet.data.EvmTokens.ARBITRUM
+        Chain.BNB -> com.example.wallet.data.EvmTokens.BNB
+        Chain.POL -> com.example.wallet.data.EvmTokens.POLYGON
+        Chain.ETH -> com.example.wallet.chain.EthereumProvider.MAINNET_TOKENS
+        else -> emptyList()
+    }.firstOrNull { it.symbol == symbol }
 
     fun loadAave(chain: Chain, symbol: String) {
         aaveInfo = null
@@ -1864,7 +1869,7 @@ class WalletViewModel(
         val addr = accounts.firstOrNull { it.chain == chain }?.address ?: return
         val token = aaveToken(chain, symbol) ?: run { message = "$symbol is not set up on this chain"; return }
         viewModelScope.launch(guard) {
-            runCatching { prov.aaveInfo(addr, symbol, token) }.onSuccess { aaveInfo = it }
+            runCatching { prov.aaveInfo(addr, symbol, token.address, token.decimals) }.onSuccess { aaveInfo = it }
                 .onFailure { message = "Could not load Aave: ${it.message}" }
         }
     }
@@ -1873,7 +1878,7 @@ class WalletViewModel(
         val (amount, supply) = pendingAave ?: return
         pendingAave = null
         val symbol = aaveInfo?.symbol ?: return
-        val token = aaveToken(chain, symbol) ?: return
+        val token = aaveToken(chain, symbol)?.address ?: return
         val provider = netProvider(chain) as? com.example.wallet.chain.EthereumProvider ?: return
         val s = seed?.copyOf() ?: return
         viewModelScope.launch(guard) {

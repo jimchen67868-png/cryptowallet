@@ -1307,7 +1307,28 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
 /** Staking: BNB goes to Lista; Ethereum has a choice of protocol. */
 @Composable
 private fun StakeScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain) {
-    if (chain == Chain.BASE || chain == Chain.ARB) AaveEarnScreen(vm, activity, chain) else if (chain == Chain.BNB) BnbStakeChoice(vm, activity, chain) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    WithEarn(vm, activity, chain) {
+        if (chain == Chain.BASE || chain == Chain.ARB) AaveEarnScreen(vm, activity, chain) else if (chain == Chain.BNB) BnbStakeChoice(vm, activity, chain) else if (chain == Chain.SOL) SolStakeScreen(vm, activity) else if (chain == Chain.POL) PolStakeScreen(vm, activity) else if (chain == Chain.TRX) TronStakeScreen(vm, activity) else if (chain == Chain.BNB) ListaScreen(vm, activity, chain) else EthereumStakeScreen(vm, activity, chain)
+    }
+}
+
+/** On Ethereum, Polygon and BNB mainnet the Stake page also offers lending USDT and USDC through Aave. */
+@Composable
+private fun WithEarn(vm: WalletViewModel, activity: FragmentActivity, chain: Chain, staking: @Composable () -> Unit) {
+    if (vm.isTestnet || (chain != Chain.ETH && chain != Chain.POL && chain != Chain.BNB)) {
+        staking()
+        return
+    }
+    var earn by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp)) {
+            TextButton(enabled = earn, onClick = { earn = false }) { Text("Stake ${chain.symbol}") }
+            TextButton(enabled = !earn, onClick = { earn = true }) { Text("Earn USDT/USDC (Aave)") }
+        }
+        Box(Modifier.weight(1f)) {
+            if (earn) AaveEarnScreen(vm, activity, chain) else staking()
+        }
+    }
 }
 
 /** BNB has two ways to stake: the chain's own delegation, or Lista's liquid staking. */

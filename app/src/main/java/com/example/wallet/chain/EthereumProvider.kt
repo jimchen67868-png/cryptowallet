@@ -2268,7 +2268,7 @@ class EthereumProvider(
 
     /** Reads the reserve from the pinned pool and cross-checks the receipt token against it. */
     private fun aaveReserve(token: String): AaveReserve {
-        val pool = AaveEarn.POOLS[chain]?.takeIf { !isTestnet } ?: throw IllegalStateException("Aave Earn is on Base and Arbitrum mainnet only")
+        val pool = AaveEarn.POOLS[chain]?.takeIf { !isTestnet } ?: throw IllegalStateException("Aave Earn is not available on this network")
         val data = FunctionEncoder.encode(Function("getReserveData", listOf<Type<*>>(Address(token)), emptyList<TypeReference<*>>()))
         val hex = ethCallRaw(pool, data).removePrefix("0x")
         check(hex.length >= 9 * 64) { "Aave did not return the market" }
@@ -2283,9 +2283,9 @@ class EthereumProvider(
         return AaveReserve(pool, token, aToken, word(2).toBigInteger(16).toDouble() / 1e25) // ray to percent
     }
 
-    suspend fun aaveInfo(user: String, symbol: String, token: String): AaveInfo = withContext(Dispatchers.IO) {
+    suspend fun aaveInfo(user: String, symbol: String, token: String, decimals: Int): AaveInfo = withContext(Dispatchers.IO) {
         val r = aaveReserve(token)
-        AaveInfo(symbol, polRead(token, "balanceOf", Address(user)), polRead(r.aToken, "balanceOf", Address(user)), r.apr)
+        AaveInfo(symbol, polRead(token, "balanceOf", Address(user)), polRead(r.aToken, "balanceOf", Address(user)), r.apr, decimals)
     }
 
     suspend fun aaveExecute(seed: ByteArray, token: String, amount: BigInteger, supply: Boolean): String = withContext(Dispatchers.IO) {
@@ -2294,7 +2294,12 @@ class EthereumProvider(
         val manager = RawTransactionManager(web3, creds, chainId)
         val data = if (supply) {
             check(polRead(token, "balanceOf", Address(creds.address)) >= amount) { "Not enough balance" }
-            if (allowance(token, creds.address, r.pool) < amount) sendApproval(manager, creds.address, token, r.pool, amount)
+            val approved = allowance(token, creds.address, r.pool)
+            if (approved < amount) {
+                // USDT on Ethereum refuses to change a non-zero allowance directly
+                if (approved.signum() > 0) sendApproval(manager, creds.address, token, r.pool, BigInteger.ZERO)
+                sendApproval(manager, creds.address, token, r.pool, amount)
+            }
             FunctionEncoder.encode(Function("supply", listOf<Type<*>>(Address(token), Uint256(amount), Address(creds.address), org.web3j.abi.datatypes.generated.Uint16(0L)), emptyList<TypeReference<*>>()))
         } else {
             // the maximum value means everything, including interest earned since the screen was loaded
