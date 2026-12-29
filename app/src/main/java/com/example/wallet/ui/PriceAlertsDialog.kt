@@ -26,6 +26,7 @@ fun PriceAlertsButton(vm: WalletViewModel) {
     var menu by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var maxFee by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         note = if (it) "" else "Notifications are off, so you will only see alerts here."
     }
@@ -53,10 +54,11 @@ fun PriceAlertsButton(vm: WalletViewModel) {
                     }
                 }
                 OutlinedTextField(target, { target = it }, label = { Text("Target price (USD)") }, singleLine = true)
+                OutlinedTextField(maxFee, { maxFee = it }, label = { Text("Max network fee in USD (optional)") }, singleLine = true)
                 val price = target.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
                 Button(enabled = price != null && asset != null, onClick = {
                     val (chain, symbol, coinId) = asset!!
-                    store(alerts + PriceAlert(System.currentTimeMillis(), chain.name, symbol, coinId, type, price!!))
+                    store(alerts + PriceAlert(System.currentTimeMillis(), chain.name, symbol, coinId, type, price!!, maxFeeUsd = maxFee.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0))
                     PriceAlertWorker.schedule(context)
                     target = ""
                     if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)

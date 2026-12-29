@@ -18,7 +18,10 @@ class PriceAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
         // reloaded after the network call, so alerts added or removed meanwhile are kept
         val updated = PriceAlerts.load(c).map { a ->
             val price = prices[a.coinId]
-            if (!a.triggered && price != null && a.type.hit(price, a.target)) {
+            // with a fee ceiling, stay quiet while the fee is above it or cannot be read; it is tried again next time
+            val feeOk = a.maxFeeUsd <= 0 || runCatching { FeeCheck.swapFeeUsd(com.example.wallet.chain.Chain.valueOf(a.chain), prices) }
+                .fold({ fee -> fee == null || fee <= a.maxFeeUsd }, { false })
+            if (!a.triggered && price != null && a.type.hit(price, a.target) && feeOk) {
                 notify(c, a, price)
                 a.copy(triggered = true)
             } else a

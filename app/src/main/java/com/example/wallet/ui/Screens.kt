@@ -1033,7 +1033,8 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
         AlertDialog(
             onDismissRequest = vm::cancelSwap,
             title = { Text(if (vm.network == Network.MAINNET) "Confirm MAINNET swap" else "Confirm swap") },
-            text = {
+            text = { androidx.compose.foundation.layout.Column {
+                SwapFeeWarning(vm, q)
                 Text(
                     (vm.swapShortfall?.let { "$it\n\n" } ?: "") +
                     "Swap ${q.amountIn.plain()} ${q.from.symbol} for about ${q.expectedOut.plain()} ${q.to.symbol}\n\n" +
@@ -1051,7 +1052,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
                         (q.gasUsd?.let { "\nEstimated network fee: about $" + it + "\n" } ?: "") +
                         "\nThis cannot be undone."
                 )
-            },
+            } },
             confirmButton = { TextButton(onClick = { vm.confirmSwap(activity) }, enabled = vm.swapShortfall == null) { Text("Swap") } },
             dismissButton = { TextButton(onClick = vm::cancelSwap) { Text("Cancel") } }
         )
@@ -1255,7 +1256,8 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         AlertDialog(
             onDismissRequest = vm::cancelBridge,
             title = { Text("Confirm bridge") },
-            text = {
+            text = { androidx.compose.foundation.layout.Column {
+                BridgeFeeWarning(vm, q)
                 Text(
                     (vm.bridgeShortfall?.let { "$it\n\n" } ?: "") +
                     "Send ${q.amountIn.plain()} $symbol on ${q.chain.label} to ${q.destChain.label}\n\n" +
@@ -1291,7 +1293,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                         else if (q.networkFeeRaw.signum() > 0) "\nCCIP delivery can take many minutes. This cannot be undone."
                         else "\nIf the transfer is not filled in time, it is refunded to you on ${q.chain.label}. This cannot be undone.")
                 )
-            },
+            } },
             confirmButton = { TextButton(onClick = { vm.confirmBridge(activity) }, enabled = vm.bridgeShortfall == null) { Text("Bridge") } },
             dismissButton = {
                 Row {
