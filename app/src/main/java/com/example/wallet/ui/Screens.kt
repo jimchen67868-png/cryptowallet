@@ -525,10 +525,6 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                                 if (acc.chain == Chain.TRX || acc.chain == Chain.SOL || ((acc.chain == Chain.POL || acc.chain == Chain.BNB) && vm.network == Network.MAINNET)) {
                                     TextButton(onClick = { vm.goTo(Screen.Stake(acc.chain)) }) { Text("Stake") }
                                 }
-                                if (!vm.isTestnet) {
-                                    BuyButton(acc.chain, acc.address)
-                                    BuyButton(acc.chain, acc.address, sell = true)
-                                }
                                 TextButton(onClick = { vm.openHistory(acc.chain) }) { Text("History") }
                             }
                         }
