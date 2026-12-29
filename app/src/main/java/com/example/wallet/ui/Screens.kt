@@ -1327,14 +1327,15 @@ private fun WithEarn(vm: WalletViewModel, activity: FragmentActivity, chain: Cha
         staking()
         return
     }
-    var earn by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) } // 0 stake, 1 Aave, 2 Curve
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 16.dp)) {
-            TextButton(enabled = earn, onClick = { earn = false }) { Text("Stake ${chain.symbol}") }
-            TextButton(enabled = !earn, onClick = { earn = true }) { Text("Earn USDT/USDC (Aave)") }
+            TextButton(enabled = tab != 0, onClick = { tab = 0 }) { Text("Stake") }
+            TextButton(enabled = tab != 1, onClick = { tab = 1 }) { Text("Aave") }
+            if (chain == Chain.ETH) TextButton(enabled = tab != 2, onClick = { tab = 2 }) { Text("Curve") }
         }
         Box(Modifier.weight(1f)) {
-            if (earn) AaveEarnScreen(vm, activity, chain) else staking()
+            if (tab == 1) AaveEarnScreen(vm, activity, chain) else if (tab == 2) CurveScreen(vm, activity) else staking()
         }
     }
 }

@@ -1847,6 +1847,33 @@ class WalletViewModel(
         (netProvider(Chain.TRX) as com.example.wallet.chain.TronProvider).srApr(sr)
     }
 
+    // ---- Curve ----
+
+    suspend fun curveInfo(coin: Int): Result<com.example.wallet.chain.CurveInfo> = runCatching {
+        val address = accounts.first { it.chain == Chain.ETH }.address
+        (netProvider(Chain.ETH) as com.example.wallet.chain.EthereumProvider).curveInfo(address, coin)
+    }
+
+    fun confirmCurve(activity: FragmentActivity, coin: Int, amount: java.math.BigInteger, deposit: Boolean) {
+        val provider = netProvider(Chain.ETH) as? com.example.wallet.chain.EthereumProvider ?: return
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, "Confirm Curve")) {
+                message = "Authentication cancelled. Nothing was sent."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { provider.curveExecute(s, coin, amount, deposit) }
+            s.fill(0)
+            sending = false
+            r.onSuccess {
+                message = "Submitted. Tx: $it\n${provider.explorerUrl(it)}\nTap Refresh after it is confirmed."
+                refreshBalances()
+            }.onFailure { message = "Curve failed: ${it.message}" }
+        }
+    }
+
     // ---- Aave Earn ----
 
     var aaveInfo by mutableStateOf<com.example.wallet.chain.AaveInfo?>(null)

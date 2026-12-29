@@ -2267,6 +2267,46 @@ class EthereumProvider(
         check(route.destAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
     }
 
+    // ---- Curve 3pool (Ethereum) ----
+
+    suspend fun curveInfo(user: String, coin: Int): CurveInfo = withContext(Dispatchers.IO) {
+        check(chain == Chain.ETH && !isTestnet) { "Curve is on Ethereum mainnet only" }
+        val lp = polRead(Curve3Pool.LP, "balanceOf", Address(user))
+        val value = lp * polRead(Curve3Pool.POOL, "get_virtual_price") / BigInteger.TEN.pow(18)
+        CurveInfo(coin, polRead(Curve3Pool.COINS[coin].second, "balanceOf", Address(user)), lp, value)
+    }
+
+    /** Deposit: [amount] is in the coin. Withdraw: [amount] is pool tokens, paid out in the coin. */
+    suspend fun curveExecute(seed: ByteArray, coin: Int, amount: BigInteger, deposit: Boolean): String = withContext(Dispatchers.IO) {
+        check(chain == Chain.ETH && !isTestnet) { "Curve is on Ethereum mainnet only" }
+        require(amount.signum() > 0)
+        val creds = credentials(seed)
+        val token = Curve3Pool.COINS[coin].second
+        val manager = RawTransactionManager(web3, creds, chainId)
+        fun amounts() = org.web3j.abi.datatypes.generated.StaticArray3(
+            Uint256::class.java, List(3) { Uint256(if (it == coin) amount else BigInteger.ZERO) })
+        val data = if (deposit) {
+            check(polRead(token, "balanceOf", Address(creds.address)) >= amount) { "Not enough balance" }
+            val approved = allowance(token, creds.address, Curve3Pool.POOL)
+            if (approved < amount) {
+                if (approved.signum() > 0) sendApproval(manager, creds.address, token, Curve3Pool.POOL, BigInteger.ZERO) // USDT needs this
+                sendApproval(manager, creds.address, token, Curve3Pool.POOL, amount)
+            }
+            val min = Curve3Pool.minimum(polRead(Curve3Pool.POOL, "calc_token_amount", amounts(), org.web3j.abi.datatypes.Bool(true)))
+            check(min.signum() > 0) { "Amount too small" }
+            FunctionEncoder.encode(Function("add_liquidity", listOf<Type<*>>(amounts(), Uint256(min)), emptyList<TypeReference<*>>()))
+        } else {
+            val index = org.web3j.abi.datatypes.generated.Int128(coin.toLong())
+            val min = Curve3Pool.minimum(polRead(Curve3Pool.POOL, "calc_withdraw_one_coin", Uint256(amount), index))
+            check(min.signum() > 0) { "Amount too small" }
+            FunctionEncoder.encode(Function("remove_liquidity_one_coin", listOf<Type<*>>(Uint256(amount), index, Uint256(min)), emptyList<TypeReference<*>>()))
+        }
+        val gas = gasForCall(creds.address, Curve3Pool.POOL, BigInteger.ZERO, data)
+        val res = manager.sendTransaction(web3.ethGasPrice().send().gasPrice, gas, Curve3Pool.POOL, data, BigInteger.ZERO)
+        if (res.hasError()) throw IllegalStateException(res.error.message)
+        res.transactionHash
+    }
+
     // ---- Aave Earn (Base, Arbitrum) ----
 
     private class AaveReserve(val pool: String, val token: String, val aToken: String, val apr: Double)
