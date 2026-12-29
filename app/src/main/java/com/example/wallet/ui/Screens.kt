@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1476,6 +1477,12 @@ private fun EthereumStakeScreen(vm: WalletViewModel, activity: FragmentActivity,
             if (rocket) Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Rocket Pool (rETH)") }
             else OutlinedButton(onClick = { rocket = true }, modifier = Modifier.weight(1f)) { Text("Rocket Pool (rETH)") }
         }
+        val lido by produceState<Double?>(null) { value = vm.lidoApr() }
+        val pool by produceState<Double?>(null) { value = vm.rocketApr() }
+        Text(
+            if (rocket) pool?.let { "Rocket Pool APR: %.2f%% (from Rocket Pool, mainnet)".format(it) } ?: "Rocket Pool APR: not available right now." else lido?.let { "Lido APR: %.2f%% (7-day average, mainnet)".format(it) } ?: "Lido APR: not available right now.",
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
         Box(Modifier.weight(1f)) {
             if (rocket) RocketPoolScreen(vm, activity, chain) else LidoStakeScreen(vm, activity, chain)
         }

@@ -1837,6 +1837,14 @@ class WalletViewModel(
         }.getOrNull()
     }
 
+    suspend fun solNetworkApy(): Double? = (netProvider(Chain.SOL) as? com.example.wallet.chain.SolanaProvider)?.networkApy()
+
+    suspend fun rocketApr(): Double? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { com.example.wallet.chain.LidoApr.parseRocket(com.example.wallet.chain.Http.get(com.example.wallet.chain.LidoApr.ROCKET_URL)) }.getOrNull()
+    }
+
+    suspend fun tronSrApr(sr: String): Double? = (netProvider(Chain.TRX) as? com.example.wallet.chain.TronProvider)?.srApr(sr)
+
     // ---- Aave Earn ----
 
     var aaveInfo by mutableStateOf<com.example.wallet.chain.AaveInfo?>(null)

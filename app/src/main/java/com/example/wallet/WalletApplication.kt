@@ -34,6 +34,7 @@ class WalletApplication : Application() {
         super.onCreate()
         com.example.wallet.data.CrashReporter.install(this)
         com.example.wallet.data.UiCrashGuard.install()
+        com.example.wallet.chain.TronKey.load(this)
         container = AppContainer(this)
         com.example.wallet.walletconnect.WalletConnect.init(this)
     }

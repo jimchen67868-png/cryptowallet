@@ -22,6 +22,8 @@ fun SolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake SOL", style = MaterialTheme.typography.headlineSmall)
         Text("Native staking with a validator you choose. Starting and stopping take effect at the next epoch, usually a few days. Keep some SOL free for fees.")
+        val apy by produceState<Double?>(null) { value = vm.solNetworkApy() }
+        Text(apy?.let { "Network APY about %.2f%% before validator commission (estimate)".format(it) } ?: "APY estimate: not available right now.")
         ValidatorPicker(vm, com.example.wallet.chain.Chain.SOL) { vote = it }
         OutlinedTextField(vote, { vote = it.trim() }, label = { Text("Validator vote account") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(amount, { amount = it }, label = { Text("Amount (SOL)") })

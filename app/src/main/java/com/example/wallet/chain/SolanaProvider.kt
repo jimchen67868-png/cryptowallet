@@ -513,13 +513,28 @@ class SolanaProvider(
             }
         }
 
+    /** Network yield before commission, in percent: validator inflation divided by the share of supply staked. Excludes MEV tips. */
+    suspend fun networkApy(): Double? = withContext(Dispatchers.IO) {
+        runCatching {
+            val inflation = rpc("getInflationRate", "[]").getJSONObject("result").getDouble("validator")
+            val supply = rpc("getSupply", """[{"excludeNonCirculatingAccountsList":true}]""").getJSONObject("result").getJSONObject("value").getLong("total")
+            val votes = rpc("getVoteAccounts", "[]").getJSONObject("result")
+            val staked = listOf("current", "delinquent").sumOf { key ->
+                val a = votes.getJSONArray(key)
+                (0 until a.length()).sumOf { a.getJSONObject(it).getLong("activatedStake") }
+            }
+            (inflation / (staked.toDouble() / supply) * 100).takeIf { it > 0 && it < 100 }
+        }.getOrNull()
+    }
+
     /** Largest active validators. The RPC gives commission and stake, not APY. */
     suspend fun validators(): List<ValidatorChoice> = withContext(Dispatchers.IO) {
+        val base = networkApy()
         val arr = rpc("getVoteAccounts", "[]").getJSONObject("result").getJSONArray("current")
         (0 until arr.length()).map { arr.getJSONObject(it) }.sortedByDescending { it.getLong("activatedStake") }.take(50).map {
             val vote = it.getString("votePubkey")
             val stake = it.getLong("activatedStake") / 1e9
-            ValidatorChoice(vote, vote.take(8) + "…" + vote.takeLast(6), "Commission ${it.getInt("commission")}%% · %.0f SOL staked".format(stake), stake)
+            ValidatorChoice(vote, vote.take(8) + "…" + vote.takeLast(6), "Commission ${it.getInt("commission")}%% · %.0f SOL staked".format(stake) + (base?.let { b -> " · APY about %.2f%%".format(b * (100 - it.getInt("commission")) / 100) } ?: ""), stake)
         }
     }
 

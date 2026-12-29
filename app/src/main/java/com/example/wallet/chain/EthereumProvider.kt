@@ -2358,7 +2358,14 @@ class EthereumProvider(
             web3.ethGetBalance(user, DefaultBlockParameterName.LATEST).send().balance,
             polRead(credit, "getPooledBNB", Address(user)),
             polRead(credit, "claimableUnbondRequest", Address(user)),
-            polRead(BnbStaking.STAKE_HUB, "minDelegationBNBChange")
+            polRead(BnbStaking.STAKE_HUB, "minDelegationBNBChange"),
+            runCatching {
+                val day = Uint256(BigInteger.valueOf(System.currentTimeMillis() / 86_400_000L - 1))
+                bnbApy(
+                    polRead(BnbStaking.STAKE_HUB, "getValidatorRewardRecord", Address(operator), day).toDouble(),
+                    polRead(BnbStaking.STAKE_HUB, "getValidatorTotalPooledBNBRecord", Address(operator), day).toDouble()
+                )
+            }.getOrNull()
         )
     }
 
