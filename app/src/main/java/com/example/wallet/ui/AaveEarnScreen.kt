@@ -20,7 +20,7 @@ fun AaveEarnScreen(vm: WalletViewModel, activity: FragmentActivity, chain: Chain
     fun show(v: BigInteger) = BigDecimal(v, 6).stripTrailingZeros().toPlainString() + " " + symbol
     val units = amount.trim().replace(',', '.').toBigDecimalOrNull()
         ?.let { runCatching { it.movePointRight(6).toBigIntegerExact() }.getOrNull() }?.takeIf { it.signum() > 0 }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Aave Earn", style = MaterialTheme.typography.headlineSmall)
         Text("This lends your tokens through Aave, a third-party protocol. The rate changes and is not guaranteed. A contract failure or bad debt can lose funds, a busy pool can delay withdrawal, and the token issuer can freeze tokens. You need ETH for fees.")

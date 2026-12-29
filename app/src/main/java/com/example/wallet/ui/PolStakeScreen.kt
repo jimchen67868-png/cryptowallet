@@ -17,7 +17,7 @@ fun PolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var amount by remember { mutableStateOf("") }
     fun pol(wei: java.math.BigInteger) = BigDecimal(wei, 18).stripTrailingZeros().toPlainString() + " POL"
     val wei = amount.trim().toBigDecimalOrNull()?.let { runCatching { it.movePointRight(18).toBigIntegerExact() }.getOrNull() }?.takeIf { it.signum() > 0 }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake POL", style = MaterialTheme.typography.headlineSmall)
         Text("This uses POL on Ethereum, not on the Polygon chain, and fees are paid in ETH. Unstaked POL has a waiting period of a few days before you can claim it. Validators can be slashed.")

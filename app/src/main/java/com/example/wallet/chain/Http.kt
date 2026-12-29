@@ -6,7 +6,7 @@ import java.net.URL
 
 internal object Http {
     fun get(url: String, headers: Map<String, String> = emptyMap()): String = request(url, "GET", null, null, headers)
-    fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): String = request(url, "POST", body, "application/json", headers)
+    fun postJson(url: String, body: String): String = request(url, "POST", body, "application/json")
     fun postText(url: String, body: String): String = request(url, "POST", body, "text/plain")
 
     /** Like [get]/[postJson] but never throws on a non-2xx status: the caller reads the status and body itself. */

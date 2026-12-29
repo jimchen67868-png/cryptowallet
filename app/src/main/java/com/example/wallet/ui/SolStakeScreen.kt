@@ -18,7 +18,7 @@ fun SolStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var vote by remember { mutableStateOf("") }
     fun sol(l: Long) = BigDecimal.valueOf(l, 9).stripTrailingZeros().toPlainString() + " SOL"
     val lamports = amount.trim().replace(',', '.').toBigDecimalOrNull()?.let { runCatching { it.movePointRight(9).longValueExact() }.getOrNull() }?.takeIf { it > 0 }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake SOL", style = MaterialTheme.typography.headlineSmall)
         Text("Native staking with a validator you choose. Starting and stopping take effect at the next epoch, usually a few days. Keep some SOL free for fees.")

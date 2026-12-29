@@ -18,7 +18,7 @@ fun BnbStakeScreen(vm: WalletViewModel, activity: FragmentActivity) {
     var amount by remember { mutableStateOf("") }
     fun bnb(w: BigInteger) = BigDecimal(w, 18).stripTrailingZeros().toPlainString() + " BNB"
     val wei = amount.trim().toBigDecimalOrNull()?.let { runCatching { it.movePointRight(18).toBigIntegerExact() }.getOrNull() }?.takeIf { it.signum() > 0 }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { vm.goTo(Screen.Home) }) { Text("Back") }
         Text("Stake BNB", style = MaterialTheme.typography.headlineSmall)
         Text("Native delegation to a validator you choose. The usual minimum is 1 BNB. Unstaked BNB can be claimed after 7 days. Validators can be slashed. Keep some BNB for fees.")

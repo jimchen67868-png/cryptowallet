@@ -1843,7 +1843,9 @@ class WalletViewModel(
         runCatching { com.example.wallet.chain.LidoApr.parseRocket(com.example.wallet.chain.Http.get(com.example.wallet.chain.LidoApr.ROCKET_URL)) }.getOrNull()
     }
 
-    suspend fun tronSrApr(sr: String): Double? = (netProvider(Chain.TRX) as? com.example.wallet.chain.TronProvider)?.srApr(sr)
+    suspend fun tronSrApr(sr: String): Result<Double> = runCatching {
+        (netProvider(Chain.TRX) as com.example.wallet.chain.TronProvider).srApr(sr)
+    }
 
     // ---- Aave Earn ----
 

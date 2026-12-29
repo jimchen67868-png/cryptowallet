@@ -141,7 +141,7 @@ private fun WelcomeScreen(vm: WalletViewModel) {
 
 @Composable
 private fun BackupScreen(vm: WalletViewModel, activity: FragmentActivity) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Write down your recovery phrase", style = MaterialTheme.typography.headlineSmall)
         Text("Anyone with these words can take your funds. Store them offline and never share them. Nobody, including us, can recover them for you.")
         vm.pendingWords.chunked(2).forEachIndexed { row, pair ->
@@ -357,7 +357,7 @@ private fun BackupFileDialogs(vm: WalletViewModel, activity: FragmentActivity) {
 @Composable
 private fun ConfirmBackupScreen(vm: WalletViewModel, activity: FragmentActivity) {
     val answers = remember { mutableStateListOf("", "", "") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Confirm your backup", style = MaterialTheme.typography.headlineSmall)
         vm.confirmIndices.forEachIndexed { i, wordIndex ->
             OutlinedTextField(
@@ -479,7 +479,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(state = keptListState(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(vm.cctpPending.takeIf { !hoodiOnly }.orEmpty(), key = { it.id }) { p -> CctpCard(vm, activity, p) }
             items(vm.bridgeJobs.takeIf { !hoodiOnly }.orEmpty(), key = { it.id }) { job -> BridgeJobCard(vm, job) }
             if (hoodiOnly) item(key = "hoodi-testnet") { HoodiCard(vm) }
@@ -678,7 +678,7 @@ private fun ConnectScreen(vm: WalletViewModel, activity: FragmentActivity) {
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) { if (wc.available) wc.refreshSessions() }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("WalletConnect", style = MaterialTheme.typography.headlineSmall)
         Text("Status: ${wc.status}", style = MaterialTheme.typography.bodySmall)
         Text("Apps you connect can see this wallet's addresses on ${vm.wcNetworkNames()}. They can ask for two things, and you approve each one with your fingerprint: a plain coin or token transfer (the recipient and amount are read from the request itself) and a readable text message to sign. Everything else is refused with a reason: token approvals, permits, swaps and other contract calls, typed data, raw transactions. On Solana, an app can ask for a readable text message or for a transaction that holds nothing but SOL transfers from you (plus compute-budget settings and memos); token transfers, swaps and every other program call are refused. Requests only reach you while this app is open; it locks when you leave it.")
@@ -823,7 +823,7 @@ private fun ReceiveScreen(vm: WalletViewModel, chain: Chain) {
     val address = vm.accounts.firstOrNull { it.chain == chain }?.address ?: return
     val clipboard = LocalClipboardManager.current
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().verticalScroll(keptScroll()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -847,7 +847,7 @@ private fun SendScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
     var to by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Send $asset on ${chain.label}", style = MaterialTheme.typography.headlineSmall)
         if (token != null) {
             Text("Available: ${token.balance.stripTrailingZeros().toPlainString()} $asset. The network fee is paid in ${chain.symbol}.")
@@ -906,7 +906,7 @@ private fun SendScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
 @Composable
 private fun NetworkScreen(vm: WalletViewModel) {
     val mainnet = vm.network == Network.MAINNET
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Network", style = MaterialTheme.typography.headlineSmall)
         Text(
             if (mainnet) "You are on MAINNET. Balances and sends use real funds."
@@ -928,7 +928,7 @@ private fun NetworkScreen(vm: WalletViewModel) {
 @Composable
 private fun MainnetWarningScreen(vm: WalletViewModel) {
     var typed by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Switch to mainnet?", style = MaterialTheme.typography.headlineSmall)
         Text("You are about to use real money. Please read this carefully:")
         Text("• This is a starter project. Its code has not been audited or tested with real funds.")
@@ -961,7 +961,7 @@ private fun SwapScreen(vm: WalletViewModel, activity: FragmentActivity, chain: C
     var amount by remember { mutableStateOf("") }
     val available = from?.balance ?: vm.accounts.firstOrNull { it.chain == chain }?.balance
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val liquidPage = ((chain == Chain.BASE || chain == Chain.ARB) && ((from == null && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))) ||
             (chain == Chain.BNB && ((from?.symbol == "ETH" && toSymbol == "wstETH") || (from?.symbol == "wstETH" && toSymbol == "ETH"))) ||
             (chain == Chain.SOL && ((from == null && toSymbol in setOf("JitoSOL", "mSOL")) || (from?.symbol in setOf("JitoSOL", "mSOL") && toSymbol == "SOL")))
@@ -1077,7 +1077,7 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
         destinations.getOrNull(destIndex)?.let { vm.swapTargetsAfterBridge(chain, from, it) }.orEmpty()
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (provider.bridgeProviderNote != null) "Swap $symbol to another network" else "Move $symbol to another network", style = MaterialTheme.typography.headlineSmall)
         Text("From: ${chain.label}" + (available?.let { "  (available ${it.plain()})" } ?: ""))
         Text("To network:")
@@ -1333,7 +1333,7 @@ private fun ListaScreen(vm: WalletViewModel, activity: FragmentActivity, chain: 
     LaunchedEffect(chain) { vm.loadLista(chain) }
     val lb = vm.listaBalances
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Stake BNB with Lista", style = MaterialTheme.typography.headlineSmall)
         Text("You deposit BNB into Lista's stake manager and get slisBNB at your own address. One slisBNB is worth more than one BNB and grows as staking rewards build up, so you hold the same stake as a token.")
         Text("Before you stake:", style = MaterialTheme.typography.titleSmall)
@@ -1498,7 +1498,7 @@ private fun RocketPoolScreen(vm: WalletViewModel, activity: FragmentActivity, ch
     LaunchedEffect(chain) { vm.loadRocket(chain) }
     val rb = vm.rocketBalances
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Stake ETH with Rocket Pool ($netName)", style = MaterialTheme.typography.headlineSmall)
         if (!mainnet) Text("TEST NETWORK: Rocket Pool's testnet is Hoodi, so this page uses your Hoodi balance, not your Sepolia one. Test coins have no value.")
         Text("You deposit ETH into Rocket Pool and get rETH at your own address. One rETH is worth more than one ETH and grows slowly as staking rewards build up, so you hold the same stake as a token.")
@@ -1605,7 +1605,7 @@ private fun LidoStakeScreen(vm: WalletViewModel, activity: FragmentActivity, cha
     val netName = vm.providers.first { it.chain == chain }.stakeNetworkName ?: chain.label
     LaunchedEffect(chain) { vm.loadStaked(chain) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Stake ETH with Lido ($netName)", style = MaterialTheme.typography.headlineSmall)
         if (!mainnet) Text("TEST NETWORK: Lido's active testnet is Hoodi, so this screen uses your Hoodi balance, not your Sepolia one. Get free Hoodi ETH from a Hoodi faucet (ethereum.org lists some), sent to your Ethereum address. Test ETH has no value.")
         Text("You send ETH to Lido's contract and get stETH back at your own address. One stETH is worth about one ETH, and your stETH balance grows a little every day.")
@@ -2121,7 +2121,7 @@ private fun ImportKeyScreen(vm: WalletViewModel, activity: FragmentActivity) {
     }
     val keyWallets = vm.wallets.filter { it.kind == com.example.wallet.data.WalletKind.KEY && it.slots != null }
     val chosen = slot?.takeIf { s -> info?.second?.contains(s) == true } ?: info?.second?.singleOrNull()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(keptScroll()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Import a private key", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Accepted: 64 hex characters (Ethereum-style or Tron), a Bitcoin or Litecoin key in WIF form, or a Solana key (Base58). " +
