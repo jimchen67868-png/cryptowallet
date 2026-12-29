@@ -2267,6 +2267,53 @@ class EthereumProvider(
         check(route.destAmount >= floor) { "The price moved by more than 1%. Please request a new quote." }
     }
 
+    // ---- CoW limit orders (Ethereum, Arbitrum) ----
+
+    private fun cowSign(creds: Credentials, digest: ByteArray): String {
+        val s = org.web3j.crypto.Sign.signMessage(digest, creds.ecKeyPair, false)
+        return org.web3j.utils.Numeric.toHexString(s.r + s.s + s.v)
+    }
+
+    /** [openSell] is what earlier open orders may still take of the same token, so their approval is kept. */
+    suspend fun cowPlace(seed: ByteArray, sellToken: String, buyToken: String, sellAmount: BigInteger, buyAmount: BigInteger,
+                         validTo: Long, buy: Boolean, openSell: BigInteger): String = withContext(Dispatchers.IO) {
+        val api = Cow.api(chain)?.takeIf { !isTestnet } ?: throw IllegalStateException("CoW orders are on Ethereum and Arbitrum mainnet only")
+        require(sellAmount.signum() > 0 && buyAmount.signum() > 0)
+        val creds = credentials(seed)
+        check(polRead(sellToken, "balanceOf", Address(creds.address)) >= sellAmount) { "Not enough balance for this order" }
+        // the domain we sign for must be the one the settlement contract itself reports
+        val call = FunctionEncoder.encode(Function("domainSeparator", emptyList<Type<*>>(), emptyList<TypeReference<*>>()))
+        check(ethCallRaw(Cow.SETTLEMENT, call).equals(org.web3j.utils.Numeric.toHexString(Cow.domainSeparator(chainId)), true)) { "CoW contract check failed" }
+        val needed = sellAmount + openSell
+        if (allowance(sellToken, creds.address, Cow.RELAYER) < needed) {
+            sendApproval(RawTransactionManager(web3, creds, chainId), creds.address, sellToken, Cow.RELAYER, needed)
+        }
+        val order = Cow.Order(sellToken, buyToken, creds.address, sellAmount, buyAmount, validTo, buy)
+        val digest = Cow.digest(chainId, order)
+        val body = org.json.JSONObject()
+            .put("sellToken", sellToken).put("buyToken", buyToken).put("receiver", creds.address)
+            .put("sellAmount", sellAmount.toString()).put("buyAmount", buyAmount.toString()).put("validTo", validTo)
+            .put("appData", Cow.APP_DATA).put("appDataHash", org.web3j.utils.Numeric.toHexString(org.web3j.crypto.Hash.sha3(Cow.APP_DATA.toByteArray())))
+            .put("feeAmount", "0").put("kind", order.kind).put("partiallyFillable", false)
+            .put("sellTokenBalance", "erc20").put("buyTokenBalance", "erc20")
+            .put("signingScheme", "eip712").put("signature", cowSign(creds, digest)).put("from", creds.address)
+        val reply = Http.postJson("$api/orders", body.toString()).trim().trim('"')
+        val expected = Cow.uid(digest, creds.address, validTo)
+        check(reply.equals(expected, true)) { "CoW answered with a different order id: $reply. Check explorer.cow.fi." }
+        expected
+    }
+
+    suspend fun cowStatus(uid: String): String = withContext(Dispatchers.IO) {
+        org.json.JSONObject(Http.get("${Cow.api(chain)}/orders/$uid")).getString("status")
+    }
+
+    suspend fun cowCancel(seed: ByteArray, uid: String): Unit = withContext(Dispatchers.IO) {
+        val signature = cowSign(credentials(seed), Cow.cancelDigest(chainId, uid))
+        Http.deleteJson("${Cow.api(chain)}/orders",
+            org.json.JSONObject().put("orderUids", org.json.JSONArray().put(uid)).put("signature", signature).put("signingScheme", "eip712").toString())
+        Unit
+    }
+
     // ---- Curve 3pool (Ethereum) ----
 
     suspend fun curveInfo(user: String, coin: Int): CurveInfo = withContext(Dispatchers.IO) {

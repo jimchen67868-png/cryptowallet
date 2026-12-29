@@ -462,6 +462,7 @@ private fun HomeScreen(vm: WalletViewModel, activity: FragmentActivity) {
         }
         TextButton(onClick = { vm.goTo(Screen.Connect) }) { Text("WalletConnect (connect only)") }
         if (!vm.isTestnet) PriceAlertsButton(vm)
+        if (!vm.isTestnet) CowOrdersButton(vm, activity)
         val hoodiOnly = vm.isTestnet && vm.hoodiView
         if (vm.isTestnet) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

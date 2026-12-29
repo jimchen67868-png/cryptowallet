@@ -1847,6 +1847,42 @@ class WalletViewModel(
         (netProvider(Chain.TRX) as com.example.wallet.chain.TronProvider).srApr(sr)
     }
 
+    // ---- CoW limit orders ----
+
+    private fun evm(chain: Chain) = netProvider(chain) as com.example.wallet.chain.EthereumProvider
+
+    fun cowStatus(chain: Chain, uid: String, show: (String) -> Unit) {
+        viewModelScope.launch(guard) {
+            show(runCatching { "Status: " + evm(chain).cowStatus(uid) }.getOrElse { "Could not read status: ${it.message}" })
+        }
+    }
+
+    private fun cowSigned(activity: FragmentActivity, title: String, work: suspend (ByteArray) -> Unit) {
+        val s = seed?.copyOf() ?: return
+        viewModelScope.launch(guard) {
+            if (!repo.confirmIdentity(activity, title)) {
+                message = "Authentication cancelled. Nothing was signed."
+                s.fill(0)
+                return@launch
+            }
+            sending = true
+            val r = runCatching { work(s) }
+            s.fill(0)
+            sending = false
+            r.onFailure { message = "CoW failed: ${it.message}" }
+        }
+    }
+
+    fun cowPlace(activity: FragmentActivity, chain: Chain, sellToken: String, buyToken: String, sell: java.math.BigInteger,
+                 buyAmount: java.math.BigInteger, validTo: Long, buy: Boolean, held: java.math.BigInteger, placed: (String) -> Unit) =
+        cowSigned(activity, "Sign CoW order") { s ->
+            placed(evm(chain).cowPlace(s, sellToken, buyToken, sell, buyAmount, validTo, buy, held))
+            message = "CoW order placed."
+        }
+
+    fun cowCancel(activity: FragmentActivity, chain: Chain, uid: String, done: () -> Unit) =
+        cowSigned(activity, "Cancel CoW order") { s -> evm(chain).cowCancel(s, uid); done() }
+
     // ---- Curve ----
 
     suspend fun curveInfo(coin: Int): Result<com.example.wallet.chain.CurveInfo> = runCatching {
