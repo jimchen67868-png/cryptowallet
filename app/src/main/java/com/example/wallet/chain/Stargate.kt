@@ -12,7 +12,9 @@ class StargatePlan(
     val nativeFeeWei: BigInteger,
     /** The least the destination may receive, in the SOURCE token's own units (the pool refuses to send if it would receive less). */
     val minReceivedLD: BigInteger,
-    val expectedReceivedLD: BigInteger
+    val expectedReceivedLD: BigInteger,
+    /** Economy: ride the bus (batched, cheaper, slower) instead of a taxi. */
+    val bus: Boolean = false
 )
 
 /**
@@ -98,16 +100,18 @@ internal object Stargate {
     }
 
     /** SendParam: dstEid, to, amountLD, minAmountLD, extraOptions "", composeMsg "", oftCmd "" (empty = taxi mode, delivered right away). */
-    private fun sendParam(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger): String =
+    private fun sendParam(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger, bus: Boolean = false): String =
         word(dstEid.toLong()) + addressWord(recipient) + word(amountLD) + word(minAmountLD) +
             word(7 * 32L) + word(8 * 32L) + word(9 * 32L) + // offsets of the three empty byte strings, from the start of the tuple
-            word(0) + word(0) + word(0) // their lengths
+            word(0) + word(0) + // extraOptions and composeMsg are empty
+            // oftCmd: empty = taxi; a single zero byte (new bytes(1) in Stargate's docs) = bus
+            (if (bus) word(1) + word(0) else word(0))
 
-    fun encodeSend(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger, nativeFee: BigInteger, refund: String): String =
-        "0x" + SEND + word(4 * 32L) + word(nativeFee) + word(0) + addressWord(refund) + sendParam(dstEid, recipient, amountLD, minAmountLD)
+    fun encodeSend(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger, nativeFee: BigInteger, refund: String, bus: Boolean = false): String =
+        "0x" + SEND + word(4 * 32L) + word(nativeFee) + word(0) + addressWord(refund) + sendParam(dstEid, recipient, amountLD, minAmountLD, bus)
 
-    fun encodeQuoteSend(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger): String =
-        "0x" + QUOTE_SEND + word(2 * 32L) + word(0) + sendParam(dstEid, recipient, amountLD, minAmountLD)
+    fun encodeQuoteSend(dstEid: Int, recipient: String, amountLD: BigInteger, minAmountLD: BigInteger, bus: Boolean = false): String =
+        "0x" + QUOTE_SEND + word(2 * 32L) + word(0) + sendParam(dstEid, recipient, amountLD, minAmountLD, bus)
 
     fun encodeQuoteOft(dstEid: Int, recipient: String, amountLD: BigInteger): String =
         "0x" + QUOTE_OFT + word(32L) + sendParam(dstEid, recipient, amountLD, BigInteger.ZERO)
@@ -146,25 +150,30 @@ internal object Stargate {
 
     // ---- reading our own call back ----
 
-    class Decoded(val dstEid: Int, val recipient: String, val amountLD: BigInteger, val minAmountLD: BigInteger, val nativeFee: BigInteger, val refund: String)
+    class Decoded(val dstEid: Int, val recipient: String, val amountLD: BigInteger, val minAmountLD: BigInteger, val nativeFee: BigInteger, val refund: String, val bus: Boolean)
 
     /** The fields of a `send` call built by [encodeSend], or null if the bytes are anything else. Strict: exact length, offsets, empty extras. */
     fun decodeSend(data: String): Decoded? {
         val h = data.removePrefix("0x").lowercase()
-        if (!h.startsWith(SEND) || (h.length - 8) != 14 * 64) return null
+        val count = (h.length - 8) / 64
+        if (!h.startsWith(SEND) || (h.length - 8) % 64 != 0 || count !in 14..15) return null
         val w = words(h.substring(8))
         if (w[0] != BigInteger.valueOf(4 * 32L) || w[2].signum() != 0) return null // tuple offset; no LayerZero-token fee
         if (w[8] != BigInteger.valueOf(7 * 32L) || w[9] != BigInteger.valueOf(8 * 32L) || w[10] != BigInteger.valueOf(9 * 32L)) return null
-        if (w[11].signum() != 0 || w[12].signum() != 0 || w[13].signum() != 0) return null // extraOptions, composeMsg, oftCmd all empty
+        if (w[11].signum() != 0 || w[12].signum() != 0) return null // extraOptions and composeMsg empty
+        val bus = count == 15
+        // taxi: empty oftCmd. Bus: exactly one byte, and it is zero
+        if (w[13] != (if (bus) BigInteger.ONE else BigInteger.ZERO) || (bus && w[14].signum() != 0)) return null
         if (w[4].bitLength() > 32 || w[5].shiftRight(160).signum() != 0 || w[3].shiftRight(160).signum() != 0) return null
         return Decoded(
-            w[4].toInt(), "0x" + w[5].toString(16).padStart(40, '0'), w[6], w[7], w[1], "0x" + w[3].toString(16).padStart(40, '0')
+            w[4].toInt(), "0x" + w[5].toString(16).padStart(40, '0'), w[6], w[7], w[1], "0x" + w[3].toString(16).padStart(40, '0'), bus
         )
     }
 
     /** Null if [data] is exactly the transfer the user asked for: right network, YOUR address as recipient and refund, your amount, your minimum. */
-    fun verifySend(data: String, dstEid: Int, user: String, amountLD: BigInteger, minAmountLD: BigInteger): String? {
+    fun verifySend(data: String, dstEid: Int, user: String, amountLD: BigInteger, minAmountLD: BigInteger, bus: Boolean = false): String? {
         val d = decodeSend(data) ?: return "The call is not the plain Stargate transfer this wallet builds"
+        if (d.bus != bus) return "The call uses a different delivery mode than the quote"
         if (d.dstEid != dstEid) return "The call goes to a different network than the one you chose"
         if (!d.recipient.equals(user, ignoreCase = true)) return "The call would pay somebody other than you"
         if (!d.refund.equals(user, ignoreCase = true)) return "The call would refund somebody other than you"

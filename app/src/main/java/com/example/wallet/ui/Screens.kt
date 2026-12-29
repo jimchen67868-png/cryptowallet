@@ -1134,6 +1134,14 @@ private fun BridgeScreen(vm: WalletViewModel, activity: FragmentActivity, chain:
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            val evm = provider as? com.example.wallet.chain.EthereumProvider
+            if (useStargate && evm != null) {
+                var economy by remember { mutableStateOf(evm.stargateEconomy) }
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = economy, onCheckedChange = { economy = it; evm.stargateEconomy = it })
+                    Text("Economy: batched delivery, usually a lower fee but slower. Get a new quote after changing this.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         // why the CCTP option is missing, when it would be a reasonable thing to expect
         if (selectedDest != null && !useNear) {

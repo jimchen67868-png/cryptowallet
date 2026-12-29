@@ -409,8 +409,11 @@ class EthereumProvider(
         return lim
     }
 
-    private fun stargateNativeFee(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger, minLD: BigInteger): BigInteger =
-        Stargate.decodeNativeFee(ethCallRaw(pool.address, Stargate.encodeQuoteSend(dstEid, user, raw, minLD)))
+    /** Set by the bridge screen before a quote; the quote remembers it, so sending uses what was shown. */
+    @Volatile var stargateEconomy = false
+
+    private fun stargateNativeFee(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger, minLD: BigInteger, bus: Boolean): BigInteger =
+        Stargate.decodeNativeFee(ethCallRaw(pool.address, Stargate.encodeQuoteSend(dstEid, user, raw, minLD, bus)))
 
     override suspend fun quoteStargate(userAddress: String, from: SwapAsset, dest: Chain, amount: BigDecimal): BridgeQuote =
         withContext(Dispatchers.IO) {
@@ -424,7 +427,8 @@ class EthereumProvider(
             require(raw.signum() > 0) { "Invalid amount" }
             val lim = stargateLimits(pool, dstEid, userAddress, raw)
             val minLD = Stargate.minWithSlippage(lim.receivedLD)
-            val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, minLD)
+            val bus = stargateEconomy
+            val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, minLD, bus)
             val needsApproval = asset != StargateAsset.ETH &&
                 Stargate.decodeBool(ethCallRaw(pool.address, Stargate.APPROVAL_REQUIRED_CALL)) && allowance(pool.token, userAddress, pool.address) < raw
             val bridged = if (asset == StargateAsset.USDC && (chain == Chain.BNB || dest == Chain.BNB))
@@ -433,10 +437,11 @@ class EthereumProvider(
                 chain = chain, destChain = dest, from = SwapAsset(if (asset == StargateAsset.ETH) null else pool.token, asset.symbol, pool.decimals),
                 amountInRaw = raw, amountOutRaw = Stargate.convert(lim.receivedLD, pool.decimals, destPool.decimals),
                 feeRaw = (raw - lim.receivedLD).max(BigInteger.ZERO), decimals = pool.decimals, outSymbol = asset.symbol,
-                etaSeconds = 120L, needsApproval = needsApproval, payload = StargatePlan(asset, nativeFee, minLD, lim.receivedLD),
+                etaSeconds = if (bus) 900L else 120L, needsApproval = needsApproval, payload = StargatePlan(asset, nativeFee, minLD, lim.receivedLD, bus = bus),
                 networkFeeRaw = nativeFee, networkFeeSymbol = chain.symbol, networkFeeDecimals = 18,
                 destAddress = userAddress, outDecimals = destPool.decimals, minOutRaw = Stargate.convert(minLD, pool.decimals, destPool.decimals),
-                note = "Stargate (LayerZero): the wallet builds the call itself to Stargate's ${asset.symbol} pool on ${chain.label} (address pinned and checked on-chain) " +
+                note = (if (bus) "Economy (bus) mode: your transfer waits to be batched with others, so it can take much longer than the estimate. " else "") +
+                    "Stargate (LayerZero): the wallet builds the call itself to Stargate's ${asset.symbol} pool on ${chain.label} (address pinned and checked on-chain) " +
                     "with your own address as the recipient. Nothing to claim: it arrives on ${dest.label} by itself, usually within a few minutes. " +
                     "The LayerZero fee is paid in ${chain.symbol} on top. The pool refuses to send if you would receive less than the minimum shown. $bridged" +
                     "It reverts before anything is sent if the route has no liquidity right now."
@@ -454,8 +459,8 @@ class EthereumProvider(
 
     /** The call, read back and compared with what the user chose, before anything is simulated or sent. */
     private fun stargateCall(pool: Stargate.Pool, dstEid: Int, user: String, raw: BigInteger, plan: StargatePlan, nativeFee: BigInteger): String {
-        val data = Stargate.encodeSend(dstEid, user, raw, plan.minReceivedLD, nativeFee, user)
-        Stargate.verifySend(data, dstEid, user, raw, plan.minReceivedLD)?.let { throw IllegalStateException(it) }
+        val data = Stargate.encodeSend(dstEid, user, raw, plan.minReceivedLD, nativeFee, user, plan.bus)
+        Stargate.verifySend(data, dstEid, user, raw, plan.minReceivedLD, plan.bus)?.let { throw IllegalStateException(it) }
         return data
     }
 
@@ -465,7 +470,7 @@ class EthereumProvider(
         val (pool, dstEid, raw) = stargateTerms(quote, plan, user)
         val lim = stargateLimits(pool, dstEid, user, raw)
         check(lim.receivedLD >= plan.minReceivedLD) { "You would now receive less than the minimum in the quote. Please request a new quote." }
-        val nativeFee = stargateNativeFee(pool, dstEid, user, raw, plan.minReceivedLD)
+        val nativeFee = stargateNativeFee(pool, dstEid, user, raw, plan.minReceivedLD, plan.bus)
         check(nativeFee <= plan.nativeFeeWei.multiply(BigInteger.valueOf(2))) { "The LayerZero fee changed a lot since the quote. Please request a new quote." }
         val txManager = RawTransactionManager(web3, creds, chainId)
         val approvals = ArrayList<String>()
@@ -489,7 +494,7 @@ class EthereumProvider(
     private fun dryRunStargate(userAddress: String, quote: BridgeQuote, plan: StargatePlan): String {
         val (pool, dstEid, raw) = stargateTerms(quote, plan, userAddress)
         val lim = stargateLimits(pool, dstEid, userAddress, raw)
-        val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, plan.minReceivedLD)
+        val nativeFee = stargateNativeFee(pool, dstEid, userAddress, raw, plan.minReceivedLD, plan.bus)
         val data = stargateCall(pool, dstEid, userAddress, raw, plan, nativeFee)
         val value = if (plan.asset == StargateAsset.ETH) raw + nativeFee else nativeFee
         val needsApproval = plan.asset != StargateAsset.ETH && Stargate.decodeBool(ethCallRaw(pool.address, Stargate.APPROVAL_REQUIRED_CALL)) &&
