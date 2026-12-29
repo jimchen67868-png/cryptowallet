@@ -16,25 +16,27 @@ private val SELLERS = listOf(
 )
 
 @Composable
-fun BuyButton(chain: Chain, address: String) {
+fun BuyButton(chain: Chain, address: String, sell: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val browser = LocalUriHandler.current
-    TextButton(onClick = { open = true; copied = false }) { Text("Buy") }
+    val action = if (sell) "Sell" else "Buy"
+    TextButton(onClick = { open = true; copied = false }) { Text(action) }
     if (!open) return
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("Buy ${chain.symbol}") },
+        title = { Text("$action ${chain.symbol}") },
         text = {
             Column {
-                Text("A third-party company sells you the crypto, charges its own fees and may ask for ID. Choose ${chain.symbol} on the ${chain.label} network there, or your funds may be lost. Never give a seller your recovery phrase.")
+                Text(if (sell) "A third-party company pays you money for your crypto, charges its own fees and will usually ask for ID. Choose ${chain.symbol} on the ${chain.label} network there. It gives you a deposit address: paste it into this wallet's Send, check it, and send the exact amount. A sent transaction cannot be undone. The address below is yours, in case they ask for a refund address. Never give your recovery phrase." else "A third-party company sells you the crypto, charges its own fees and may ask for ID. Choose ${chain.symbol} on the ${chain.label} network there, or your funds may be lost. Never give a seller your recovery phrase.")
                 Text(address)
                 TextButton(onClick = { clipboard.setText(AnnotatedString(address)); copied = true }) { Text(if (copied) "Copied" else "Copy address") }
-                SELLERS.forEach { (name, url) ->
+                SELLERS.forEach { (name, buyUrl) ->
+                    val url = if (sell && name == "MoonPay") "https://www.moonpay.com/sell" else buyUrl
                     OutlinedButton(onClick = { runCatching { browser.openUri(url) } }) { Text("Open $name") }
                 }
-                Text("After pasting, check that the first and last characters match.")
+                Text(if (sell) "Only use a deposit address shown inside the official site, never one sent by message." else "After pasting, check that the first and last characters match.")
             }
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } }
