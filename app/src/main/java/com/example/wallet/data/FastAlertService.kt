@@ -40,7 +40,7 @@ class FastAlertService : Service() {
                 if (waiting.isEmpty()) break
                 var pause = 1_000L
                 runCatching {
-                    val live = withContext(Dispatchers.IO) { BinancePrices.fetch(waiting.map { it.coinId }.toSet()) }
+                    val live = withContext(Dispatchers.IO) { BinancePrices.fetch(waiting.flatMap { listOf(it.coinId, it.quoteCoinId) }.toSet()) }
                     if (live.isNotEmpty()) PriceAlertWorker.check(applicationContext, live)
                 }.onFailure { pause = 60_000L } // rate limited or offline: back off rather than get blocked
                 // once a minute the usual source, for coins Binance does not cover and alerts with a fee ceiling

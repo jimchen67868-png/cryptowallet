@@ -30,7 +30,7 @@ class PriceAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // reloaded after the network call, so alerts added or removed meanwhile are kept
                 val before = PriceAlerts.load(c)
                 val updated = before.map { a ->
-                    val price = prices[a.coinId]
+                    val price = a.pairPrice(prices)
                     // the fee is looked up only once the price is reached. With a ceiling, stay quiet while the fee is above it
                     // or cannot be read; live prices do not include what is needed for that, so those wait for the usual check
                     val hit = !a.triggered && price != null && a.type.hit(price, a.target)
@@ -53,8 +53,8 @@ class PriceAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             val notification = android.app.Notification.Builder(c, "alerts")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("${a.type.label}: ${a.symbol}")
-                .setContentText("Price is $price USD (target ${a.target}). Nothing was traded. Open the wallet to swap.")
+                .setContentTitle("${a.type.label}: ${a.symbol}/${a.quoteSymbol}")
+                .setContentText("1 ${a.symbol} = $price ${a.quoteSymbol} (target ${a.target}). Nothing was traded. Open the wallet to swap.")
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()

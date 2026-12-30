@@ -1883,6 +1883,12 @@ class WalletViewModel(
     fun cowCancel(activity: FragmentActivity, chain: Chain, uid: String, done: () -> Unit) =
         cowSigned(activity, "Cancel CoW order") { s -> evm(chain).cowCancel(s, uid); done() }
 
+    /** Bridge alerts cannot prefill the route, so say what to pick. */
+    fun openAlertBridge(from: Chain, hint: String) {
+        goTo(Screen.Bridge(from))
+        message = hint
+    }
+
     // ---- Curve ----
 
     suspend fun curveInfo(coin: Int): Result<com.example.wallet.chain.CurveInfo> = runCatching {

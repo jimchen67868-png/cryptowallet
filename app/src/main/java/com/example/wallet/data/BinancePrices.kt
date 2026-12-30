@@ -20,6 +20,8 @@ object BinancePrices {
     /** Prices for the ids Binance lists here; others are left out. Throws on a rate limit so the caller can pause. */
     fun fetch(coinIds: Set<String>): Map<String, Double> {
         val out = HashMap<String, Double>()
+        // prices here are in USDT; USDC is taken as equal to it
+        listOf("tether", "usd-coin").filter { it in coinIds }.forEach { out[it] = 1.0 }
         coinIds.mapNotNull { id -> symbols[id]?.let { id to it } }.groupBy({ it.second }, { it.first }).forEach { (symbol, ids) ->
             val price = try {
                 parse(Http.get("https://api.binance.com/api/v3/ticker/price?symbol=$symbol"), symbol)

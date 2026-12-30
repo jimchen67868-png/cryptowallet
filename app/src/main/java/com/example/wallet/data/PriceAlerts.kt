@@ -12,7 +12,19 @@ enum class OrderType(val label: String, val buy: Boolean, val below: Boolean) {
 }
 
 /** A price alert. Nothing is ever signed or sent by it. */
-data class PriceAlert(val id: Long, val chain: String, val symbol: String, val coinId: String, val type: OrderType, val target: Double, val triggered: Boolean = false, val maxFeeUsd: Double = 0.0)
+data class PriceAlert(val id: Long, val chain: String, val symbol: String, val coinId: String, val type: OrderType, val target: Double, val triggered: Boolean = false, val maxFeeUsd: Double = 0.0,
+    val quoteSymbol: String = "USDC", val quoteCoinId: String = "",
+    val quoteChain: String = "") {
+    /** The other coin is on another chain: the Bridge screen is opened instead of Swap. */
+    val crossChain get() = quoteChain.isNotEmpty() && quoteChain != chain
+    /** One [symbol] in [quoteSymbol]; in USD for alerts saved before pairs existed. Null if a price is missing. */
+    fun pairPrice(usd: Map<String, Double>): Double? {
+        val base = usd[coinId] ?: return null
+        if (quoteCoinId.isEmpty()) return base
+        val quote = usd[quoteCoinId]?.takeIf { it > 0 } ?: return null
+        return base / quote
+    }
+}
 
 object PriceAlerts {
     private fun prefs(c: Context) = c.getSharedPreferences("price_alerts", Context.MODE_PRIVATE)
@@ -36,7 +48,7 @@ object PriceAlerts {
         val a = JSONArray(prefs(c).getString("list", "[]"))
         (0 until a.length()).map { a.getJSONObject(it) }.map {
             PriceAlert(it.getLong("id"), it.getString("chain"), it.getString("symbol"), it.getString("coinId"),
-                OrderType.valueOf(it.getString("type")), it.getDouble("target"), it.getBoolean("triggered"), it.optDouble("maxFeeUsd", 0.0))
+                OrderType.valueOf(it.getString("type")), it.getDouble("target"), it.getBoolean("triggered"), it.optDouble("maxFeeUsd", 0.0), it.optString("quoteSymbol", "USDC"), it.optString("quoteCoinId", ""), it.optString("quoteChain", ""))
         }
     }.getOrDefault(emptyList())
 
@@ -45,7 +57,7 @@ object PriceAlerts {
         val a = JSONArray()
         list.forEach {
             a.put(JSONObject().put("id", it.id).put("chain", it.chain).put("symbol", it.symbol).put("coinId", it.coinId)
-                .put("type", it.type.name).put("target", it.target).put("triggered", it.triggered).put("maxFeeUsd", it.maxFeeUsd))
+                .put("type", it.type.name).put("target", it.target).put("triggered", it.triggered).put("maxFeeUsd", it.maxFeeUsd).put("quoteSymbol", it.quoteSymbol).put("quoteCoinId", it.quoteCoinId).put("quoteChain", it.quoteChain))
         }
         prefs(c).edit().putString("list", a.toString()).apply()
     }
