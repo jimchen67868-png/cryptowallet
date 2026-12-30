@@ -27,6 +27,7 @@ fun PriceAlertsButton(vm: WalletViewModel) {
     var target by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var maxFee by remember { mutableStateOf("") }
+    var fast by remember { mutableStateOf(FastAlertService.enabled(context)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         note = if (it) "" else "Notifications are off, so you will only see alerts here."
     }
@@ -43,6 +44,12 @@ fun PriceAlertsButton(vm: WalletViewModel) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("You get a notification; nothing trades by itself. Checks run about every 15 minutes and can be late, so this is not a guaranteed stop loss.")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Switch(checked = fast, onCheckedChange = { fast = it; FastAlertService.set(context, it) }, enabled = fast || alerts.any { !it.triggered })
+                    LaunchedEffect(Unit) { FastAlertService.resume(context) }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fast alerts: every second for major coins (Binance, USDT price). Uses much more battery and data.")
+                }
                 OrderType.values().toList().chunked(2).forEach { row ->
                     Row { row.forEach { t -> FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) }); Spacer(Modifier.width(8.dp)) } }
                 }
@@ -60,6 +67,7 @@ fun PriceAlertsButton(vm: WalletViewModel) {
                     val (chain, symbol, coinId) = asset!!
                     store(alerts + PriceAlert(System.currentTimeMillis(), chain.name, symbol, coinId, type, price!!, maxFeeUsd = maxFee.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0))
                     PriceAlertWorker.schedule(context)
+                    FastAlertService.resume(context)
                     target = ""
                     if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }) { Text("Add alert") }
