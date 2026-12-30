@@ -39,6 +39,7 @@ class PriceAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             .fold({ fee -> fee == null || fee <= a.maxFeeUsd }, { false }))
                     if (hit && feeOk) {
                         notify(c, a, price!!)
+                        PriceAlerts.requestOpen(c, a.id)
                         a.copy(triggered = true)
                     } else a
                 }

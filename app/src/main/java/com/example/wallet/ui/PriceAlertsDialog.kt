@@ -18,8 +18,22 @@ import com.example.wallet.data.*
 fun PriceAlertsButton(vm: WalletViewModel) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text("Limit and stop alerts") }
-    if (!open) return
     val context = LocalContext.current
+    // runs while the home screen is shown: opens the swap of a just-reached alert. It never quotes or confirms by itself.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val a = PriceAlerts.pendingOpen(context)
+            if (a != null) {
+                // recheck now: if the price has moved back past the target, do not open. Unknown price: try again
+                val price = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { BinancePrices.fetch(setOf(a.coinId))[a.coinId] ?: PriceService().fetchUsd()[a.coinId] }.getOrNull()
+                }
+                if (price != null && (!a.type.hit(price, a.target) || openAlertSwap(vm, a))) PriceAlerts.clearOpen(context)
+            }
+            kotlinx.coroutines.delay(5_000) // gentle on the price services while something is pending
+        }
+    }
+    if (!open) return
     var alerts by remember { mutableStateOf(PriceAlerts.load(context)) }
     var type by remember { mutableStateOf(OrderType.BUY_LIMIT) }
     var chosen by remember { mutableStateOf(0) }
@@ -65,7 +79,7 @@ fun PriceAlertsButton(vm: WalletViewModel) {
                 val price = target.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
                 Button(enabled = price != null && asset != null, onClick = {
                     val (chain, symbol, coinId) = asset!!
-                    store(alerts + PriceAlert(System.currentTimeMillis(), chain.name, symbol, coinId, type, price!!, maxFeeUsd = maxFee.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0))
+                    store(PriceAlerts.load(context) + PriceAlert(System.currentTimeMillis(), chain.name, symbol, coinId, type, price!!, maxFeeUsd = maxFee.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0))
                     PriceAlertWorker.schedule(context)
                     FastAlertService.resume(context)
                     target = ""
@@ -76,21 +90,25 @@ fun PriceAlertsButton(vm: WalletViewModel) {
                     Text("${a.type.label} ${a.symbol} at ${a.target} USD" + if (a.triggered) " — REACHED" else "")
                     Row {
                         if (a.triggered) TextButton(onClick = {
-                            val asset2 = assets.firstOrNull { it.first.name == a.chain && it.second == a.symbol }
-                            val held = asset2?.let { vm.tokens[it.first].orEmpty() }.orEmpty()
-                            val from = held.firstOrNull { it.symbol == if (a.type.buy) "USDC" else a.symbol }
-                            if (asset2 == null || (a.type.buy && from == null) || (!a.type.buy && from == null && a.symbol != asset2.first.symbol)) {
-                                note = "You need ${if (a.type.buy) "USDC" else a.symbol} on that chain to swap."
-                            } else {
-                                open = false
-                                vm.goTo(Screen.Swap(asset2.first, from, if (a.type.buy) a.symbol else "USDC"))
-                            }
+                            if (openAlertSwap(vm, a)) { open = false; PriceAlerts.clearOpen(context) }
+                            else note = "You need ${if (a.type.buy) "USDC" else a.symbol} on that chain to swap."
                         }) { Text("Open swap") }
-                        TextButton(onClick = { store(alerts - a) }) { Text("Delete") }
+                        TextButton(onClick = { store(PriceAlerts.load(context).filter { it.id != a.id }) }) { Text("Delete") }
                     }
                 }
             }
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } }
     )
+}
+
+/** Goes to the swap screen for [a]. False if the token to spend is not (yet) loaded. */
+private fun openAlertSwap(vm: WalletViewModel, a: PriceAlert): Boolean {
+    val account = vm.accounts.firstOrNull { it.chain.name == a.chain } ?: return false
+    val chain = account.chain
+    val from = vm.tokens[chain].orEmpty().firstOrNull { !it.discovered && it.symbol == if (a.type.buy) "USDC" else a.symbol }
+    // a null source means the chain's own coin, which is only right when selling that coin
+    if (from == null && (a.type.buy || a.symbol != chain.symbol)) return false
+    vm.goTo(Screen.Swap(chain, from, if (a.type.buy) a.symbol else "USDC"))
+    return true
 }
