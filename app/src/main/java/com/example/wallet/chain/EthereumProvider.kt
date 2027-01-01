@@ -210,7 +210,21 @@ class EthereumProvider(
             "${chain.label} has no free public history service (the usual ones, such as BscScan, need an API key), so this app can't list its transactions itself. " +
                 "Your balance and sending still work; open the address in the block explorer to see its history."
         )
-        blockscoutHistory(api, address)
+        // Blockscout may answer 403 with a browser check; then the same list is read from Routescan
+        try {
+            blockscoutHistory(api, address)
+        } catch (blocked: Exception) {
+            runCatching { routescanHistory(address) }.getOrElse { throw blocked }
+        }
+    }
+
+    private fun routescanHistory(address: String): List<TxRecord> {
+        val me = address.lowercase()
+        fun rows(action: String) = Routescan.parse(Http.get(Routescan.url(chainId, isTestnet, action, address)), if (chain == Chain.POL) "POL" else "ETH")
+        val all = rows("txlist").map { "" to it } + rows("tokentx").mapIndexed { i, r -> "-$i" to r }
+        return all.sortedByDescending { it.second.timeSec }.map { (suffix, r) ->
+            historyRecord(r.hash + suffix, Instant.ofEpochSecond(r.timeSec).toString(), me, r.from, r.to, r.amount, r.symbol, r.failed)
+        }
     }
 
     /** ETH transfers (value > 0) plus ERC-20 transfers from a Blockscout REST v2 base, for [address]. */
