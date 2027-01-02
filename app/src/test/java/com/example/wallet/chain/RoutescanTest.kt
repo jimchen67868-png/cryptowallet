@@ -29,4 +29,14 @@ class RoutescanTest {
         org.junit.Assert.assertEquals(1, Routescan.merge(coin, copy).size)
         org.junit.Assert.assertEquals(1, Routescan.merge(emptyList(), copy).size)
     }
+
+    // Trimmed from a captured Sepolia txlistinternal response
+    @org.junit.Test
+    fun internalTransferIsCoin() {
+        val json = """{"status":"1","result":[{"hash":"0x0809","timeStamp":"1795021740","from":"0xee56","to":"0xa3a0",
+            "value":"29759463678392","contractAddress":"","isError":"0"}]}"""
+        val row = Routescan.parse(json, "ETH").single()
+        org.junit.Assert.assertEquals("0.000029759463678392", row.amount.toPlainString())
+        org.junit.Assert.assertEquals("ETH", row.symbol)
+    }
 }

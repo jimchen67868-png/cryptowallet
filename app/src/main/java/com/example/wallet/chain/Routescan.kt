@@ -21,7 +21,7 @@ object Routescan {
             .sortedByDescending { it.timeSec }
     }
 
-    /** [action] txlist (coin transfers; fields from a captured response) or tokentx (Etherscan's token fields). */
+    /** [action] txlist, txlistinternal (coin transfers; fields from captured responses) or tokentx (Etherscan's token fields). */
     fun parse(json: String, coin: String): List<Row> {
         val root = JSONObject(json)
         val result = root.optJSONArray("result")
