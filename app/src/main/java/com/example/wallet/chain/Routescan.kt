@@ -21,18 +21,25 @@ object Routescan {
             .sortedByDescending { it.timeSec }
     }
 
-    /** WETH9 by chain id (Ethereum, Sepolia). It mints and burns without a Transfer event. */
-    private val WETH9 = mapOf(1L to "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", 11155111L to "0xfff9976782d46cc05630d1f6ebab18b2324d6b14")
+    /** Wrapped coin by chain id: Ethereum, Sepolia, Base, Base Sepolia, Arbitrum (same pins as WcUniswap) and Polygon (WPOL). */
+    private val WRAPPED = mapOf(
+        1L to "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", 11155111L to "0xfff9976782d46cc05630d1f6ebab18b2324d6b14",
+        8453L to "0x4200000000000000000000000000000000000006", 84532L to "0x4200000000000000000000000000000000000006",
+        42161L to "0x82af49447d8a07e3bd95bd0d56f35241523fbab1", 137L to "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270"
+    )
 
-    /** Adds the WETH side of a wrap (coin sent to WETH9) or unwrap (coin received from it). [me] is lowercase. */
-    fun withWeth(rows: List<Row>, chainId: Long, me: String): List<Row> {
-        val weth = WETH9[chainId] ?: return rows
-        val listed = rows.filter { it.symbol == "WETH" }.map { it.hash to it.amount }.toSet()
+    /** Adds the wrapped-coin side of a wrap (coin sent to the contract) or unwrap (coin received from it). [me] is lowercase. */
+    fun withWrapped(rows: List<Row>, chainId: Long, me: String): List<Row> {
+        val contract = WRAPPED[chainId] ?: return rows
+        val coin = if (chainId == 137L) "POL" else "ETH"
+        val symbol = "W$coin"
+        // Some wrapped contracts log a token transfer themselves: do not add a second row for it
+        val listed = rows.filter { it.symbol == symbol }.map { it.hash to it.amount }.toSet()
         return rows.flatMap { r ->
-            val wrap = r.from == me && r.to == weth
-            val unwrap = r.from == weth && r.to == me
-            if ((wrap || unwrap) && !r.failed && r.symbol == "ETH" && (r.hash to r.amount) !in listed)
-                listOf(r, Row(r.hash, r.timeSec, r.to, r.from, r.amount, "WETH", false))
+            val wrap = r.from == me && r.to == contract
+            val unwrap = r.from == contract && r.to == me
+            if ((wrap || unwrap) && !r.failed && r.symbol == coin && (r.hash to r.amount) !in listed)
+                listOf(r, Row(r.hash, r.timeSec, r.to, r.from, r.amount, symbol, false))
             else listOf(r)
         }
     }
