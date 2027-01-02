@@ -16,4 +16,17 @@ class RoutescanTest {
         assertEquals("ETH", row.symbol)
         assertEquals(false, row.failed)
     }
+
+    // Trimmed from a captured Sepolia tokentx response
+    @org.junit.Test
+    fun coinCopyInTokenListIsCoinAndNotRepeated() {
+        val json = """{"status":"1","result":[{"hash":"0x4b1a","timeStamp":"1798867404","from":"0xa3a0","to":"0xf145",
+            "contractAddress":"0xfffffffffffffffffffffffffffffffffffffffe","value":"1000000000000000","tokenSymbol":"","tokenDecimal":"0"}]}"""
+        val copy = Routescan.parse(json, "ETH")
+        org.junit.Assert.assertEquals("0.001", copy.single().amount.toPlainString())
+        org.junit.Assert.assertEquals("ETH", copy.single().symbol)
+        val coin = Routescan.parse(json.replace("\"tokenDecimal\":\"0\"", "\"isError\":\"0\"").replace("0xfffffffffffffffffffffffffffffffffffffffe", ""), "ETH")
+        org.junit.Assert.assertEquals(1, Routescan.merge(coin, copy).size)
+        org.junit.Assert.assertEquals(1, Routescan.merge(emptyList(), copy).size)
+    }
 }
