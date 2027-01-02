@@ -221,7 +221,8 @@ class EthereumProvider(
     private fun routescanHistory(address: String): List<TxRecord> {
         val me = address.lowercase()
         fun rows(action: String) = Routescan.parse(Http.get(Routescan.url(chainId, isTestnet, action, address)), if (chain == Chain.POL) "POL" else "ETH")
-        return Routescan.merge(rows("txlist") + rows("txlistinternal"), rows("tokentx")).map { r ->
+        val merged = Routescan.merge(rows("txlist") + rows("txlistinternal"), rows("tokentx"))
+        return Routescan.withWeth(merged, chainId, me).map { r ->
             historyRecord(r.hash, Instant.ofEpochSecond(r.timeSec).toString(), me, r.from, r.to, r.amount, r.symbol, r.failed)
         }
     }

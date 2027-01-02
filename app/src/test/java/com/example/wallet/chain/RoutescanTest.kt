@@ -39,4 +39,15 @@ class RoutescanTest {
         org.junit.Assert.assertEquals("0.000029759463678392", row.amount.toPlainString())
         org.junit.Assert.assertEquals("ETH", row.symbol)
     }
+
+    @org.junit.Test
+    fun wrapAndUnwrapGetWethRow() {
+        val weth = "0xfff9976782d46cc05630d1f6ebab18b2324d6b14"
+        fun row(from: String, to: String) = Routescan.Row("0x2bc0", 1, from, to, java.math.BigDecimal("0.0000001"), "ETH", false)
+        val wrap = Routescan.withWeth(listOf(row("0xme", weth)), 11155111, "0xme")
+        org.junit.Assert.assertEquals(listOf("ETH", "WETH"), wrap.map { it.symbol })
+        org.junit.Assert.assertEquals("0xme", wrap[1].to)
+        val unwrap = Routescan.withWeth(listOf(row(weth, "0xme")), 11155111, "0xme")
+        org.junit.Assert.assertEquals("0xme", unwrap[1].from)
+    }
 }
